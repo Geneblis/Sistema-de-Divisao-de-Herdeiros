@@ -322,8 +322,8 @@ const Workbook = (() => {
       property.values.forEach((value, i) => set(column(4 + i) + row, value));
       set('I' + row, property.condition);
       set('O' + row, property.occupancy);
-      set('P' + row, property.depreciation);
-      for (let i = 0; i < n; i++) set(column(9 + i) + row, property.interests.includes(model.heirs[i]) ? 1 : 0);
+      set('P' + row, property.depreciation, null, 0);
+      for (let i = 0; i < n; i++) set(column(9 + i) + row, property.interests.includes(model.heirs[i]) ? 1 : 0, null, 0);
       const count = 'R' + row;
       const net = 'Q' + row;
       const average = 'H' + row;
