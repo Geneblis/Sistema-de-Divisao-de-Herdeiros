@@ -133,18 +133,33 @@ const Workbook = (() => {
     }
     return letters;
   }
-  function cells(doc, entries) {
-    const stringPath = 'xl/sharedStrings.xml';
-    const strings = entries.has(stringPath) ? nodes(xml(entries.get(stringPath), stringPath), 'si').map(si => nodes(si, 't').map(t => t.textContent).join('')) : [];
-    return new Map(nodes(doc, 'c').map(cell => {
+  function cells(doc, strings) {
+    const styles = new Map();
+    const values = new Map(nodes(doc, 'c').map(cell => {
+      const address = cell.getAttribute('r');
+      if (cell.hasAttribute('s')) styles.set(address, Number(cell.getAttribute('s')));
       const value = child(cell, 'v')?.textContent ?? '';
       const type = cell.getAttribute('t');
       let result = value;
       if (type === 's') result = strings[Number(value)] ?? '';
       else if (type === 'inlineStr') result = nodes(child(cell, 'is') ?? cell, 't').map(t => t.textContent).join('');
       else if ((!type || type === 'n') && value !== '') result = Number(value);
-      return [cell.getAttribute('r'), result];
+      return [address, result];
     }));
+    return {values, styles};
+  }
+  function percentageStyles(entries) {
+    const path = 'xl/styles.xml';
+    if (!entries.has(path)) return new Set();
+    const root = xml(entries.get(path), path).documentElement;
+    const formats = new Set([9, 10]);
+    for (const format of child(root, 'numFmts')?.children ?? []) {
+      const pattern = format.getAttribute('formatCode').replace(/"[^"]*"|\\./g, '');
+      if (pattern.includes('%')) formats.add(Number(format.getAttribute('numFmtId')));
+    }
+    return new Set(Array.from(child(root, 'cellXfs')?.children ?? [], (style, index) => (
+      formats.has(Number(style.getAttribute('numFmtId'))) ? index : -1
+    )).filter(index => index !== -1));
   }
   const text = value => String(value ?? '').trim();
   const normalize = value => text(value).normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/\s+/g, ' ').toLowerCase();
@@ -157,10 +172,10 @@ const Workbook = (() => {
   }
   function rate(value, isPercentNumber) {
     if (value === '' || value == null) return null;
-    const cleaned = text(value).replace('%', '').replace(',', '.');
+    const cleaned = text(value).replace(/\s*%$/, '').replace(',', '.');
     const number = Number(cleaned);
-    const percent = typeof value === 'number' && isPercentNumber && Math.abs(number) <= 1 ? number * 100 : number;
-    if (!Number.isFinite(percent) || percent < 0 || percent > 100) throw Error('Depreciação fora do intervalo de 0 a 100%.');
+    const percent = typeof value === 'number' && isPercentNumber ? number * 100 : number;
+    if (!cleaned || !Number.isFinite(percent) || percent < 0 || percent > 100) throw Error('Depreciação fora do intervalo de 0 a 100%.');
     return Math.round(percent * 100) / 100;
   }
   function valueOrNull(value, row) {
@@ -168,19 +183,23 @@ const Workbook = (() => {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1e10) throw Error('Avaliação inválida na linha ' + row + '.');
     return value;
   }
-  async function read(file) {
+  async function read(file, keepTemplate = true) {
     const entries = await unzip(file);
     const workbookPath = 'xl/workbook.xml';
     const book = xml(entries.get(workbookPath), workbookPath);
     const relationships = xml(entries.get('xl/_rels/workbook.xml.rels'), 'relações');
     const targets = new Map(nodes(relationships, 'Relationship').map(item => [item.getAttribute('Id'), item.getAttribute('Target')]));
     const sheets = [];
-    for (const sheet of nodes(book, 'sheet')) {
+    const stringPath = 'xl/sharedStrings.xml';
+    const strings = entries.has(stringPath) ? nodes(xml(entries.get(stringPath), stringPath), 'si').map(si => nodes(si, 't').map(t => t.textContent).join('')) : [];
+    const percentages = percentageStyles(entries);
+    const sheetNodes = nodes(book, 'sheet');
+    for (const sheet of sheetNodes) {
       const target = targets.get(sheet.getAttributeNS(rel, 'id'));
       if (!target) continue;
       const path = target.startsWith('/') ? target.slice(1) : 'xl/' + target;
       const doc = xml(entries.get(path), path);
-      const table = cells(doc, entries);
+      const {values: table, styles} = cells(doc, strings);
       if (normalize(table.get('B5')) !== 'desejo' || normalize(table.get('D5')) !== 'endereco' || !normalize(table.get('H5')).startsWith('media')) continue;
       const heirs = Array.from({length: 5}, (_, i) => text(table.get(column(i + 4) + '2')));
       if (heirs.some(name => !name) || new Set(heirs.map(normalize)).size !== 5) throw Error('O cabeçalho precisa ter cinco herdeiros distintos em E2:I2.');
@@ -215,14 +234,14 @@ const Workbook = (() => {
           previousWarnings: exported ? text(table.get('Y' + row)).split(', ').filter(Boolean) : [],
           previousNotes: exported ? text(table.get('Z' + row)) : '',
           occupancy: exported ? text(table.get('O' + row)) : incumbent ? 'Ocupado' : 'A confirmar',
-          depreciation: depColumn ? rate(table.get(depColumn + row), !exported) : null});
+          depreciation: depColumn ? rate(table.get(depColumn + row), percentages.has(styles.get(depColumn + row))) : null});
       }
       if (!rows.size) throw Error('A planilha não contém imóveis.');
-      sheets.push({doc, path, heirs, labels, conditions: conditionOptions.length ? conditionOptions : conditionsDefault, rows,
-        source: file.name + (nodes(book, 'sheet').length > 1 ? ' · ' + sheet.getAttribute('name') : '')});
+      sheets.push({doc: keepTemplate ? doc : undefined, path, heirs, labels, conditions: conditionOptions.length ? conditionOptions : conditionsDefault, rows,
+        source: file.name + (sheetNodes.length > 1 ? ' · ' + sheet.getAttribute('name') : '')});
     }
     if (!sheets.length) throw Error('Nenhuma aba segue o modelo HERDEIROS.xlsx.');
-    return {entries, book, sheets};
+    return keepTemplate ? {entries, book, sheets} : {sheets};
   }
   function add(parent, type, attrs = {}, content) {
     const item = parent.ownerDocument.createElementNS(main, type);
@@ -235,13 +254,22 @@ const Workbook = (() => {
     const {book, entries, sheets: [sheet]} = template;
     const doc = sheet.doc.cloneNode(true);
     const root = doc.documentElement;
-    const rowMap = new Map(nodes(doc, 'row').map(row => [Number(row.getAttribute('r')), row]));
+    const sheetData = child(root, 'sheetData');
+    const rowMap = new Map(Array.from(sheetData.children, row => [Number(row.getAttribute('r')), row]));
     const cellMap = new Map(nodes(doc, 'c').map(cell => [cell.getAttribute('r'), cell]));
+    function rowAt(number) {
+      if (rowMap.has(number)) return rowMap.get(number);
+      const later = Array.from(sheetData.children).find(row => Number(row.getAttribute('r')) > number);
+      const row = add(sheetData, 'row', {r: number});
+      if (later) sheetData.insertBefore(row, later);
+      rowMap.set(number, row);
+      return row;
+    }
     function set(address, value, formula, style) {
       const number = Number(address.match(/\d+$/)[0]);
       let cell = cellMap.get(address);
-      const row = rowMap.get(number);
       if (!cell) {
+        const row = rowAt(number);
         cell = add(row, 'c', {r: address});
         const length = address.replace(/\d+$/, '').length;
         const later = Array.from(row.children).find(item => {

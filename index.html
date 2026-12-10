@@ -33,8 +33,10 @@
         <button class="primary" id="import" type="button" disabled>Importar selecionadas</button>
       </div>
       <div id="file-area">
-        <label for="files">Arquivos .xlsx</label>
-        <input id="files" type="file" accept=".xlsx" multiple>
+        <div class="file-picker">
+          <input id="files" type="file" accept=".xlsx" multiple>
+          <label for="files">Selecionar planilhas .xlsx</label>
+        </div>
         <span id="file-count">Nenhum arquivo selecionado</span>
       </div>
       <ul id="file-list" aria-label="Arquivos selecionados" hidden></ul>

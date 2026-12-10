@@ -38,12 +38,15 @@ function calculate(model) {
   const totals = model.heirs.map(() => 0);
   const counts = model.heirs.map(() => 0);
   const properties = new Map();
+  const counters = {all:model.rows.length, disputed:0, unassigned:0, divergent:0};
   for (const property of model.rows) {
     const values = property.values.filter(Number.isFinite);
     const grossValue = values.length ? values.reduce((a,b) => a + b,0) * 100 / values.length : null;
     const liquid = grossValue == null ? null : Math.round(grossValue * (10000 - Math.round((property.depreciation ?? 0) * 100)) / 10000 + 1e-7);
     const count = property.interests.length;
     const status = !count ? 'unassigned' : count > 1 ? 'disputed' : 'single';
+    if (status !== 'single') counters[status]++;
+    if (property.divergent.length) counters.divergent++;
     const statusLabel = !count ? 'Sem destino' : count > 1 ? 'Em disputa' : 'Um interessado';
     const recipients = count ? model.heirs.filter(name => property.interests.includes(name)) : model.heirs;
     const portion = Math.floor((liquid ?? 0) / recipients.length);
@@ -61,7 +64,7 @@ function calculate(model) {
   }
   const quota = net / model.heirs.length;
   const grossQuota = gross / model.heirs.length;
-  return {gross, net, quota, grossQuota, totals, counts, balances:totals.map(total => total - quota), properties};
+  return {gross, net, quota, grossQuota, totals, counts, counters, balances:totals.map(total => total - quota), properties};
 }
 
 const names = typeof PropertyPhotos === 'undefined' ? [] : PropertyPhotos;

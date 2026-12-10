@@ -48,6 +48,7 @@ const InheritanceView = (() => {
   document.body.append(menu);
   const views = new Map();
   const headline = [];
+  let visible = 0;
   let anchor;
   let zoom = 100;
   let hoverAnchor;
@@ -149,7 +150,8 @@ const InheritanceView = (() => {
     input.value = value == null ? '' : decimalFormatter.format(value);
     input.addEventListener('input', () => {
       const raw = input.value.trim().replace(/\s/g,'');
-      const parsed = raw.includes(',') ? raw.replace(/\./g,'').replace(',','.') : raw;
+      const grouped = raw.includes(',') || /^\d{1,3}(?:\.\d{3})+$/.test(raw);
+      const parsed = grouped ? raw.replace(/\./g,'').replace(',','.') : raw;
       const value = Number(parsed);
       if (raw === '') { input.setCustomValidity(''); update(null); return; }
       if (!/^\d+(?:\.\d{1,2})?$/.test(parsed) || value > max) {
@@ -172,6 +174,9 @@ const InheritanceView = (() => {
   }
 
   function renderWishes(button, property, people) {
+    const selected = JSON.stringify(property.interests);
+    if (button.dataset.selected === selected) return;
+    button.dataset.selected = selected;
     button.replaceChildren();
     if (!property.interests.length) button.append(make('span','Selecionar','muted'));
     people.forEach((person,index) => {
@@ -272,6 +277,7 @@ const InheritanceView = (() => {
     if (menu.matches(':popover-open')) menu.hidePopover();
     headline.length = 0;
     views.clear();
+    visible = 0;
     const letters = make('tr',null,'letters');
     rowIndex(letters,'');
     for (const letter of 'ABCDEFGHI') cell(letters,letter,'','th');
@@ -355,7 +361,8 @@ const InheritanceView = (() => {
       },'Média das avaliações · ' + property.address);
       const condition = selectField(model.conditions,property.condition,group(property.address,'Condição do imóvel'),value => change('condition',value),true);
       cell(row,'').append(condition);
-      views.set(property.key,{row,wish,status,divergent,average,condition});
+      const search = Workbook.normalize(property.address + ' ' + property.incumbent);
+      views.set(property.key,{row,wish,status,divergent,average,condition,property,search});
     }
     tableRows.replaceChildren(fragment);
     byId('results').hidden = false;
@@ -363,9 +370,30 @@ const InheritanceView = (() => {
     byId('print').hidden = false;
   }
 
+  function matches(view, filter, query) {
+    return view.search.includes(query) && (filter === 'all' || filter === view.row.dataset.status
+      || (filter === 'divergent' && view.property.divergent.length > 0));
+  }
+
+  function showCount() {
+    const text = visible + ' de ' + views.size + ' imóveis.';
+    const count = byId('row-count');
+    if (count.textContent !== text) count.textContent = text;
+  }
+
+  function filterRows(filter, query) {
+    visible = 0;
+    for (const view of views.values()) {
+      const shown = matches(view,filter,query);
+      if (view.row.hidden === shown) view.row.hidden = !shown;
+      visible += Number(shown);
+    }
+    showCount();
+  }
+
   function refresh(model,summary,filter,query,changedKey) {
     [summary.gross,summary.grossQuota,...summary.totals].forEach((value,i) => setMoney(headline[i],value));
-    const counters = {all:model.rows.length,disputed:0,unassigned:0,divergent:0,below:0};
+    const counters = {...summary.counters,below:0};
     const fresh = model.heirs.map((name,index) => {
       const row = make('tr');
       cell(row,name);
@@ -379,17 +407,10 @@ const InheritanceView = (() => {
       return row;
     });
     byId('shares').replaceChildren(...fresh);
-    let visible = 0;
-    for (const property of model.rows) {
-      const view = views.get(property.key);
+    const updateRow = view => {
+      const property = view.property;
       const item = summary.properties.get(property.key);
-      if (item.status !== 'single') counters[item.status]++;
-      if (property.divergent.length) counters.divergent++;
       view.row.dataset.status = item.status;
-      view.row.hidden = !Workbook.normalize(property.address + ' ' + property.incumbent).includes(query)
-        || !(filter === 'all' || filter === item.status || (filter === 'divergent' && property.divergent.length));
-      if (!view.row.hidden) visible++;
-      if (changedKey && changedKey !== property.key) continue;
       renderWishes(view.wish,property,model.heirs);
       view.status.textContent = item.status === 'disputed' ? item.count + ' interessados' : item.status === 'unassigned' ? 'Sem interessados' : '';
       view.status.className = 'badge ' + (item.status === 'disputed' ? 'danger' : 'warn');
@@ -397,10 +418,22 @@ const InheritanceView = (() => {
       view.divergent.textContent = property.divergent.length ? 'Conferir: ' + property.divergent.join(', ') : '';
       setMoney(view.average,item.gross);
       view.condition.className = 'field condition-select condition-' + Workbook.normalize(property.condition);
+    };
+    if (changedKey) {
+      const view = views.get(changedKey);
+      updateRow(view);
+      const show = matches(view,filter,query);
+      if (view.row.hidden === show) {
+        view.row.hidden = !show;
+        visible += show ? 1 : -1;
+      }
+      showCount();
+    } else {
+      for (const view of views.values()) updateRow(view);
+      filterRows(filter,query);
     }
     if (changedKey === activeKey) renderCurrentDetails?.();
     for (const [key,value] of Object.entries(counters)) byId(key).textContent = value;
-    byId('row-count').textContent = visible + ' de ' + model.rows.length + ' imóveis.';
     byId('distribution-note').textContent = 'Monte-mor líquido: ' + money(summary.net) + '. Cota líquida por herdeiro: ' + money(summary.quota) + '. '
       + 'Sem interessados, divida entre todos. Em disputa, a simulação divide entre os interessados.'
       + (counters.divergent ? ' Confira as divergências. Avaliações conflitantes usam o primeiro arquivo até revisão.' : '');
@@ -419,5 +452,5 @@ const InheritanceView = (() => {
     byId('file-list').hidden = !files.length;
   }
 
-  return {byId, render, refresh, message, chosen};
+  return {byId, render, refresh, filterRows, message, chosen};
 })();

@@ -52,8 +52,11 @@ main { padding: .9rem 0 2rem; }
 .import p, .inventory-toolbar p { margin-top: .24rem; }
 #file-area { margin-top: .7rem; }
 #file-area label, .search { font-weight: 700; }
-#files { max-width: 100%; }
-#files::file-selector-button { min-height: 44px; border: 1px solid #879d8f; border-radius: 5px; background: var(--pale); font: inherit; padding: .3rem .65rem; cursor: pointer; }
+.file-picker { position: relative; }
+#files { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.file-picker label { display: flex; align-items: center; min-height: 44px; border: 1px solid #879d8f; border-radius: 5px; background: var(--pale); padding: .3rem .65rem; cursor: pointer; }
+#files:focus-visible + label { outline: 3px solid var(--focus); outline-offset: 2px; }
+#files:disabled + label { opacity: .55; cursor: default; }
 #file-list { margin: .45rem 0 0; max-height: 8rem; overflow: auto; }
 #file-count, .row-count { color: #40534a; }
 .message { padding: .5rem 0; font-weight: 650; }
@@ -102,6 +105,8 @@ main { padding: .9rem 0 2rem; }
 .sheet tbody tr:nth-child(even) td { background: #f4f5f4; }
 .sheet tbody tr:hover td { background: #edf6ee; }
 .sheet tbody tr[data-status=disputed] th { box-shadow: inset 4px 0 var(--red); }
+.sheet tbody tr[data-status=disputed] td:nth-child(3) { background: #fff0f1; }
+.sheet tbody tr[data-status=disputed] .wish-trigger { border-color: var(--red); }
 .sheet tbody tr[data-status=unassigned] th { box-shadow: inset 4px 0 #a36309; }
 .sheet td.tint, .sheet th.tint { background: var(--tint); }
 .tone0 { --tint: var(--col1); }

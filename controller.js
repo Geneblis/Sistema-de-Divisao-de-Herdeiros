@@ -44,7 +44,7 @@
       const books = [];
       for (const file of state.files) {
         try {
-          books.push(await Workbook.read(file));
+          books.push(await Workbook.read(file, books.length === 0));
         } catch (error) {
           throw Error(file.name + ' · ' + error.message);
         }
@@ -77,12 +77,12 @@
     for (const option of byId('filters').querySelectorAll('[data-filter]')) {
       option.setAttribute('aria-pressed',String(option === button));
     }
-    refresh();
+    view.filterRows(state.filter,state.query);
   });
 
   byId('search').addEventListener('input',event => {
     state.query = Workbook.normalize(event.target.value);
-    refresh();
+    view.filterRows(state.filter,state.query);
   });
 
   byId('quota-alert').addEventListener('click',() => {
