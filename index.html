@@ -3,8 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; font-src 'self' file:; img-src 'self' file: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Sistema de Divisão de Heranças</title>
+  <meta name="description" content="Aplicação para importar, consolidar, simular e exportar planilhas Excel de divisão de heranças e inventário de imóveis.">
+  <meta property="og:title" content="Sistema de Divisão de Heranças">
+  <meta property="og:description" content="Aplicação para importar, consolidar, simular e exportar planilhas Excel de divisão de heranças e inventário de imóveis.">
+  <link rel="stylesheet" href="fonts/fraunces/500.css">
+  <link rel="stylesheet" href="fonts/fraunces/600.css">
+  <link rel="stylesheet" href="fonts/plus-jakarta-sans/400.css">
+  <link rel="stylesheet" href="fonts/plus-jakarta-sans/500.css">
+  <link rel="stylesheet" href="fonts/plus-jakarta-sans/600.css">
+  <link rel="stylesheet" href="fonts/plus-jakarta-sans/700.css">
+  <link rel="stylesheet" href="fonts/ibm-plex-mono/400.css">
+  <link rel="stylesheet" href="fonts/ibm-plex-mono/500.css">
+  <link rel="stylesheet" href="fonts/ibm-plex-mono/600.css">
   <link rel="stylesheet" href="style.css">
   <script defer src="imagens/catalogo.js"></script>
   <script defer src="workbook.js"></script>
@@ -15,80 +27,210 @@
 <body>
   <header class="topbar">
     <div class="page titlebar">
-      <h1>Divisão de heranças</h1>
-      <div class="toolbar" aria-label="Opções da planilha">
-        <button id="large" aria-pressed="false" type="button">Aumentar texto</button>
-        <button id="print" type="button" hidden>Imprimir / PDF</button>
+      <div class="toolbar" aria-label="Opções da partilha">
+        <button id="large" class="btn-ghost" aria-pressed="false" type="button">Aumentar texto</button>
+        <button id="print" class="btn-secondary" type="button" hidden>Imprimir / PDF</button>
         <button class="primary" id="export" type="button" hidden>Exportar Excel</button>
       </div>
     </div>
   </header>
-  <main class="page">
+
+  <main class="page workspace">
     <section class="import" aria-labelledby="import-title">
-      <div class="import-heading">
-        <div>
-          <h2 id="import-title">Importar planilhas Excel</h2>
-          <p>Escolha uma ou mais cópias preenchidas do mesmo inventário.</p>
+      <div class="import-grid">
+        <div class="import-main">
+          <div class="import-heading">
+            <div class="import-copy">
+              <h1 id="import-title">Organize e simule a partilha dos imóveis</h1>
+              <p class="lead">Importe uma ou mais planilhas <strong>.xlsx</strong> do inventário. Todos os cálculos funcionam localmente no navegador, sem envio de dados.</p>
+            </div>
+          </div>
+
+          <div id="file-area" class="dropzone">
+            <div class="dropzone-main">
+              <div class="file-picker">
+                <input id="files" type="file" accept=".xlsx" multiple>
+                <label for="files">Selecionar planilhas .xlsx</label>
+              </div>
+              <span id="file-count" class="file-meta">Nenhum arquivo selecionado · ou arraste aqui</span>
+            </div>
+            <div class="import-actions">
+              <button class="btn-text" id="demo" type="button">Carregar exemplo</button>
+              <button class="primary" id="import" type="button" disabled>Importar selecionadas</button>
+            </div>
+          </div>
+
+          <ul id="file-list" aria-label="Arquivos selecionados" hidden></ul>
         </div>
-        <button class="primary" id="import" type="button" disabled>Importar selecionadas</button>
+
+        <aside class="import-guide" aria-label="Como funciona a partilha">
+          <ol class="guide-steps">
+            <li>
+              <span class="step-num">01.</span>
+              <div>
+                <h3>Reúna as propostas</h3>
+                <p>Importe uma ou várias cópias preenchidas da planilha com as preferências e avaliações de cada imóvel.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">02.</span>
+              <div>
+                <h3>Simule em tempo real</h3>
+                <p>Escolha interessados pela lista suspensa, edite valores linha a linha e acompanhe no topo os cálculos e gráficos de equilíbrio.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">03.</span>
+              <div>
+                <h3>Exporte o consolidado</h3>
+                <p>Gere a planilha Excel final com todas as fórmulas atualizadas ou imprima o resumo da partilha em PDF.</p>
+              </div>
+            </li>
+          </ol>
+        </aside>
       </div>
-      <div id="file-area">
-        <div class="file-picker">
-          <input id="files" type="file" accept=".xlsx" multiple>
-          <label for="files">Selecionar planilhas .xlsx</label>
-        </div>
-        <span id="file-count">Nenhum arquivo selecionado</span>
-      </div>
-      <ul id="file-list" aria-label="Arquivos selecionados" hidden></ul>
     </section>
+
     <p class="message" id="message" role="status" hidden></p>
 
-    <section id="results" aria-labelledby="inventory-title" hidden>
-      <div class="inventory-toolbar">
-        <div>
-          <h2 id="inventory-title">Inventário de imóveis</h2>
-          <p>Use <strong>Desejo</strong> para marcar interessados. Clique em <strong>Imagem</strong> para ampliar a foto.</p>
+    <section id="results" class="results" aria-labelledby="inventory-title" hidden>
+      <!-- TOP OVERVIEW LIST: Heir Calculations + All Visual Charts (Strictly ABOVE Monte-mor) -->
+      <div id="analytics-panel" class="top-overview" aria-label="Cálculos dos herdeiros e gráficos">
+        <!-- 1. Cálculo por herdeiro -->
+        <section class="overview-panel" aria-labelledby="heirs-calc-title">
+          <div class="panel-header">
+            <div>
+              <h2 id="heirs-calc-title">Cálculo por herdeiro</h2>
+              <p class="panel-caption">Em vermelho quem está abaixo ou acima da média (<span id="rail-quota-label" class="mono">—</span>). Clique em um herdeiro para ver as parcelas.</p>
+            </div>
+          </div>
+          <div id="heir-chart" class="heir-chart" aria-label="Comparação do total de cada herdeiro com a média"></div>
+        </section>
+
+        <!-- 2. Desvio em relação à média | Situação da partilha | Patrimônio por condição -->
+        <div class="top-charts-row">
+          <section class="overview-panel" aria-labelledby="deviation-chart-title">
+            <div class="panel-header">
+              <div>
+                <h2 id="deviation-chart-title">Desvio em relação à média</h2>
+                <p class="panel-caption">Quanto falta (esquerda) ou excede (direita) para igualar as cotas.</p>
+              </div>
+            </div>
+            <div id="deviation-chart" class="deviation-chart"></div>
+          </section>
+
+          <section class="overview-panel" aria-labelledby="status-chart-title">
+            <div class="panel-header">
+              <div>
+                <h2 id="status-chart-title">Situação da partilha</h2>
+                <p class="panel-caption">Distribuição dos imóveis por consenso ou disputa.</p>
+              </div>
+            </div>
+            <div id="status-chart" class="status-chart"></div>
+          </section>
+
+          <section class="overview-panel" aria-labelledby="condition-chart-title">
+            <div class="panel-header">
+              <div>
+                <h2 id="condition-chart-title">Patrimônio por condição</h2>
+                <p class="panel-caption">Proporção do valor líquido por estado de conservação.</p>
+              </div>
+            </div>
+            <div id="condition-chart" class="condition-chart"></div>
+          </section>
         </div>
-        <label class="search" for="search">Buscar imóvel<input type="search" id="search" placeholder="Endereço ou herdeiro"></label>
       </div>
-      <div id="filters" class="filters" aria-label="Exibir imóveis">
-        <button data-filter="all" aria-pressed="true" type="button">Todos <b id="all">0</b></button>
-        <button class="filter-danger" data-filter="disputed" aria-pressed="false" type="button">Em disputa <b id="disputed">0</b></button>
-        <button class="filter-warn" data-filter="unassigned" aria-pressed="false" type="button">Sem interessados <b id="unassigned">0</b></button>
-        <button class="filter-warn" data-filter="divergent" aria-pressed="false" type="button">Dados divergentes <b id="divergent">0</b></button>
-        <button class="filter-warn" id="quota-alert" type="button">Abaixo da cota <b id="below">0</b></button>
+
+      <!-- Financial Summary Strip (Directly below the top calculations & charts list) -->
+      <div class="summary-strip" aria-label="Resumo financeiro da partilha">
+        <div class="summary-metric">
+          <span class="metric-label">Monte-mor bruto</span>
+          <button id="metric-gross" class="metric-value-btn mono" type="button">—</button>
+        </div>
+        <div class="summary-metric">
+          <span class="metric-label">Monte-mor líquido</span>
+          <button id="metric-net" class="metric-value-btn mono" type="button">—</button>
+        </div>
+        <div class="summary-metric">
+          <span class="metric-label">Cota média por herdeiro</span>
+          <button id="metric-quota" class="metric-value-btn mono" type="button">—</button>
+        </div>
+        <div class="summary-metric">
+          <span class="metric-label">Equilíbrio das cotas</span>
+          <span id="metric-balance-status" class="metric-subtext">—</span>
+        </div>
       </div>
-      <div class="sheet-scroll" id="sheet-scroll" tabindex="0" aria-label="Planilha de imóveis. Role para ver as colunas.">
-        <table class="sheet">
-          <colgroup>
-            <col class="row-index"><col class="asset"><col class="wish"><col class="heir"><col class="address">
-            <col class="valuation" span="4"><col class="condition">
-          </colgroup>
-          <thead id="head"></thead>
-          <tbody id="rows"></tbody>
-        </table>
+
+      <!-- Full-Width Row-by-Row Inventory -->
+      <div class="inventory-section">
+        <div class="inventory-toolbar">
+          <div class="inventory-heading">
+            <h2 id="inventory-title">Inventário de imóveis</h2>
+            <p class="section-hint">Use <strong>Desejo</strong> para escolher interessados na lista. Clique na foto para ampliar ou no endereço para ver detalhes.</p>
+          </div>
+          <label class="search" for="search">
+            <span class="sr-only">Buscar imóvel</span>
+            <input type="search" id="search" placeholder="Buscar endereço ou herdeiro">
+          </label>
+        </div>
+
+        <div id="filters" class="filters-bar" aria-label="Filtrar imóveis">
+          <div class="filter-group" role="group" aria-label="Filtrar por situação">
+            <button data-filter="all" aria-pressed="true" type="button">Todos <b id="all">0</b></button>
+            <button class="filter-danger" data-filter="disputed" aria-pressed="false" type="button">Em disputa <b id="disputed">0</b></button>
+            <button class="filter-warn" data-filter="unassigned" aria-pressed="false" type="button">Sem interessados <b id="unassigned">0</b></button>
+            <button class="filter-warn" id="filter-divergent" data-filter="divergent" aria-pressed="false" type="button" title="Imóveis com valores ou condições diferentes entre as planilhas importadas" hidden>Conflitos entre planilhas <b id="divergent">0</b></button>
+          </div>
+          <button class="quota-trigger" id="quota-alert" type="button">Fora da média <b id="below">0</b></button>
+        </div>
+
+        <div class="sheet-scroll" id="sheet-scroll" tabindex="0" aria-label="Lista de imóveis. Role horizontalmente em telas menores.">
+          <table class="ledger-table">
+            <colgroup>
+              <col class="col-photo">
+              <col class="col-address">
+              <col class="col-wish">
+              <col class="col-heir">
+              <col class="col-val" span="3">
+              <col class="col-avg">
+              <col class="col-cond">
+            </colgroup>
+            <thead id="head"></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+
+        <div class="sheet-footer">
+          <p class="row-count" id="row-count" aria-live="polite"></p>
+          <p id="distribution-note" class="distribution-note"></p>
+        </div>
       </div>
-      <p class="row-count" id="row-count" aria-live="polite"></p>
-      <details id="share-details" class="distribution">
-        <summary>Ver divisão e saldo de cada herdeiro</summary>
-        <p id="distribution-note"></p>
-        <div class="share-scroll"><table class="share-table"><thead><tr><th>Herdeiro</th><th>Interessado em</th><th>Total simulado</th><th>Saldo da cota</th></tr></thead><tbody id="shares"></tbody></table></div>
-      </details>
     </section>
   </main>
+
   <div id="tip" class="tooltip" role="tooltip" hidden></div>
+
   <dialog id="photo-dialog" aria-labelledby="photo-title">
-    <div class="dialog-heading"><h2 id="photo-title"></h2><button type="button" data-close>Fechar</button></div>
+    <div class="dialog-heading">
+      <h2 id="photo-title"></h2>
+      <button type="button" class="btn-secondary" data-close>Fechar</button>
+    </div>
     <div class="zoom-toolbar" aria-label="Zoom da imagem">
-      <button type="button" id="zoom-out">Reduzir</button>
-      <span id="zoom-level" aria-live="polite">100%</span>
-      <button type="button" id="zoom-in">Ampliar</button>
-      <button type="button" id="zoom-reset">Tamanho inicial</button>
+      <div class="zoom-controls">
+        <button type="button" class="btn-secondary" id="zoom-out">Reduzir</button>
+        <span id="zoom-level" class="mono" aria-live="polite">100%</span>
+        <button type="button" class="btn-secondary" id="zoom-in">Ampliar</button>
+      </div>
+      <button type="button" class="btn-text" id="zoom-reset">Tamanho inicial</button>
     </div>
     <div class="photo-stage" tabindex="0"><img id="photo-large" alt=""></div>
   </dialog>
+
   <dialog id="detail-dialog" aria-labelledby="detail-title">
-    <div class="dialog-heading"><h2 id="detail-title"></h2><button type="button" data-close>Fechar</button></div>
+    <div class="dialog-heading">
+      <h2 id="detail-title"></h2>
+      <button type="button" class="btn-secondary" data-close>Fechar</button>
+    </div>
     <div id="detail-body"></div>
   </dialog>
 </body>

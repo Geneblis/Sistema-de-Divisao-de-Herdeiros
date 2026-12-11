@@ -1,0 +1,5 @@
+{
+  "name": "Sistema de Divisão de Heranças",
+  "description": "Aplicação para importar, consolidar, simular e exportar planilhas Excel de divisão de heranças e inventário de imóveis.",
+  "requestFramePermissions": []
+}

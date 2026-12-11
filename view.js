@@ -1,14 +1,37 @@
 'use strict';
 
 const InheritanceView = (() => {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
   const byId = id => document.getElementById(id);
   const moneyFormatter = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
+  const compactFormatter = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:1});
   const decimalFormatter = new Intl.NumberFormat('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const percentFormatter = new Intl.NumberFormat('pt-BR', {minimumFractionDigits:1, maximumFractionDigits:1});
+
   const money = cents => cents == null ? '—' : moneyFormatter.format(cents / 100);
+  const signedMoney = cents => {
+    if (cents == null) return '—';
+    const abs = moneyFormatter.format(Math.abs(cents) / 100);
+    return cents < 0 ? '−' + abs : '+' + abs;
+  };
+  const compactSigned = cents => {
+    if (cents == null) return '—';
+    const reais = Math.abs(cents) / 100;
+    const sign = cents < 0 ? '−' : cents > 0 ? '+' : '';
+    if (reais >= 1e6) return sign + 'R$ ' + compactFormatter.format(reais / 1e6) + 'M';
+    if (reais >= 1e3) return sign + 'R$ ' + compactFormatter.format(reais / 1e3) + 'k';
+    return sign + moneyFormatter.format(reais);
+  };
+
   const make = (tag, value, className) => {
     const element = document.createElement(tag);
     if (value != null) element.textContent = value;
     if (className) element.className = className;
+    return element;
+  };
+  const svgEl = (tag, attrs = {}) => {
+    const element = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
     return element;
   };
   const group = (address, label) => label + ' · ' + address;
@@ -17,16 +40,10 @@ const InheritanceView = (() => {
     parent?.append(item);
     return item;
   };
-  const cell = (parent, value, classes, tag = 'td') => node(tag,value,classes,parent);
   const action = (label, className, handler, parent) => {
     const item = node('button',label,className,parent);
     item.type = 'button';
     item.addEventListener('click',handler);
-    return item;
-  };
-  const rowIndex = (parent, value) => {
-    const item = cell(parent,value,'sheet-index','th');
-    item.scope = 'row';
     return item;
   };
   const picture = (url, alt, className) => {
@@ -36,31 +53,48 @@ const InheritanceView = (() => {
     img.decoding = 'async';
     return img;
   };
-  const tableHead = byId('head');
-  const tableRows = byId('rows');
+
+  const CONDITION_COLORS = {
+    excelente: '#1c6b45',
+    bom: '#2b5f9e',
+    regular: '#c28518',
+    ruim: '#b53a46',
+    critico: '#881927',
+    'sem-condicao': '#8a9690'
+  };
+
+  const sheetScroll = byId('sheet-scroll');
+  const head = byId('head');
+  const tbody = byId('rows');
   const tooltip = byId('tip');
   const photoDialog = byId('photo-dialog');
   const detailDialog = byId('detail-dialog');
-  const menu = make('div',null,'wish-menu');
+
+  const menu = make('div', null, 'wish-menu');
   menu.id = 'interest-options';
-  menu.setAttribute('popover','auto');
-  menu.setAttribute('role','group');
+  menu.popover = 'auto';
   document.body.append(menu);
+
   const views = new Map();
-  const headline = [];
   let visible = 0;
-  let anchor;
   let zoom = 100;
   let hoverAnchor;
   let hideTimer;
+  let menuAnchor;
   let activeKey;
   let renderCurrentDetails;
+  let activeGetSummary;
+  let activeModel;
+  let activeSelectFilter;
 
   function place(popup, source) {
     const target = source.getBoundingClientRect();
-    const x = Math.max(8, Math.min(target.left, window.innerWidth - popup.offsetWidth - 8));
-    const bottom = target.bottom + popup.offsetHeight + 5;
-    const y = bottom <= window.innerHeight - 8 ? target.bottom + 4 : Math.max(8, target.top - popup.offsetHeight - 4);
+    const width = popup.offsetWidth || 240;
+    const height = popup.offsetHeight || 260;
+    const x = Math.max(8, Math.min(target.left, window.innerWidth - width - 8));
+    const fitsBelow = target.bottom + height + 8 <= window.innerHeight;
+    const preferredY = fitsBelow ? target.bottom + 4 : target.top - height - 4;
+    const y = Math.max(8, Math.min(preferredY, window.innerHeight - height - 8));
     popup.style.left = x + 'px';
     popup.style.top = y + 'px';
   }
@@ -71,6 +105,7 @@ const InheritanceView = (() => {
     hoverAnchor = undefined;
     tooltip.hidden = true;
   }
+
   function help(target, makeContent) {
     const show = () => {
       clearTimeout(hideTimer);
@@ -98,21 +133,89 @@ const InheritanceView = (() => {
     if (!hoverAnchor?.matches(':hover, :focus-visible')) hideTip();
   });
 
+  function closeMenu() {
+    if (menu.matches(':popover-open')) menu.hidePopover();
+  }
+
+  menu.addEventListener('toggle', event => {
+    if (event.newState !== 'closed' || !menuAnchor) return;
+    const anchor = menuAnchor;
+    menuAnchor = undefined;
+    anchor.setAttribute('aria-expanded', 'false');
+    anchor.removeAttribute('aria-controls');
+  });
+
+  function openMenu(anchor, property, heirs, onChange) {
+    const wasSame = menuAnchor === anchor && menu.matches(':popover-open');
+    closeMenu();
+    if (wasSame) return;
+    hideTip();
+    menuAnchor = anchor;
+    anchor.setAttribute('aria-expanded', 'true');
+    anchor.setAttribute('aria-controls', menu.id);
+
+    const header = make('div', null, 'wish-menu-head');
+    node('strong', 'Interessados', null, header);
+    node('span', property.address, 'wish-menu-addr', header);
+
+    const list = make('div', null, 'wish-menu-list');
+    const boxes = heirs.map((name, index) => {
+      const item = node('label', null, 'wish-option', list);
+      const input = make('input');
+      input.type = 'checkbox';
+      input.value = name;
+      input.checked = property.interests.includes(name);
+      input.addEventListener('change', () => {
+        const selected = boxes.filter(b => b.checked).map(b => b.value);
+        onChange(selected);
+      });
+      item.append(input, make('span', null, 'heir-swatch tone' + index), make('span', name, 'wish-option-name'));
+      return input;
+    });
+
+    const footer = make('div', null, 'wish-menu-actions');
+    action('Deixar vazio', 'btn-text wish-clear-btn', () => {
+      for (const box of boxes) box.checked = false;
+      onChange([]);
+    }, footer);
+    action('Concluir', 'primary wish-done-btn', () => {
+      closeMenu();
+      anchor.focus();
+    }, footer);
+
+    menu.replaceChildren(header, list, footer);
+    menu.showPopover();
+    place(menu, anchor);
+    boxes[0]?.focus();
+  }
+
+  function renderWishes(trigger, interests, heirs) {
+    const content = make('span', null, 'wish-trigger-content');
+    if (!interests.length) {
+      node('span', 'Selecionar interessados…', 'wish-placeholder', content);
+    } else {
+      for (const name of interests) {
+        const idx = heirs.indexOf(name);
+        node('span', name, 'wish-chip' + (idx !== -1 ? ' tone' + idx : ''), content);
+      }
+    }
+    const caret = make('span', '▾', 'wish-caret');
+    caret.setAttribute('aria-hidden', 'true');
+    trigger.replaceChildren(content, caret);
+  }
+
   function showDetails(title, content) {
     hideTip();
+    closeMenu();
     byId('detail-title').textContent = title;
     byId('detail-body').replaceChildren(...content);
     detailDialog.showModal();
   }
 
-  function moneyButton(parent, label, explain, title) {
-    const button = action('—','calc-button',() => showDetails(title,[make('p',explain(),'detail-values')]),parent);
-    button.setAttribute('aria-label',label);
-    help(button,() => [make('p',explain())]);
-    return button;
-  }
-  function setMoney(button,value) {
-    button.textContent = money(value);
+  function detailLine(label, value, extraClass) {
+    const row = make('div', null, 'detail-row' + (extraClass ? ' ' + extraClass : ''));
+    row.append(make('span', label), make('strong', value));
+    return row;
   }
 
   function setZoom(value) {
@@ -131,8 +234,22 @@ const InheritanceView = (() => {
     dialog.querySelector('[data-close]').addEventListener('click',() => dialog.close());
   }
   detailDialog.addEventListener('close',() => {activeKey = undefined;renderCurrentDetails = undefined;});
-  function openPhoto(property,path) {
+
+  document.addEventListener('keydown',event => {
+    if (event.key === 'Escape') hideTip();
+  });
+  window.addEventListener('resize',() => {
     hideTip();
+    if (menuAnchor && menu.matches(':popover-open')) place(menu, menuAnchor);
+  });
+  sheetScroll?.addEventListener('scroll', () => {
+    hideTip();
+    closeMenu();
+  }, {passive: true});
+
+  function openPhoto(property, path) {
+    hideTip();
+    closeMenu();
     byId('photo-title').textContent = property.address;
     const img = byId('photo-large');
     img.alt = 'Foto do imóvel em ' + property.address;
@@ -141,6 +258,54 @@ const InheritanceView = (() => {
     photoDialog.showModal();
     photoDialog.querySelector('.photo-stage').scrollTo(0,0);
   }
+
+  function openHeirBreakdown(heirIndex) {
+    if (!activeModel || !activeGetSummary) return;
+    const summary = activeGetSummary();
+    const name = activeModel.heirs[heirIndex];
+    const total = summary.totals[heirIndex];
+    const balance = summary.balances[heirIndex];
+    const state = summary.balanceStates[heirIndex];
+    const box = make('div', null, 'detail-values');
+    box.append(
+      detailLine('Total simulado de ' + name, money(total)),
+      detailLine('Cota média igualitária', money(summary.quota)),
+      detailLine(
+        state === 'below' ? 'Diferença (abaixo da média)' : state === 'above' ? 'Diferença (acima da média)' : 'Situação da cota',
+        state === 'balanced' ? 'Equilibrado (na média)' : signedMoney(balance),
+        state === 'balanced' ? 'is-ok' : 'is-danger'
+      )
+    );
+    const parcels = make('div', null, 'detail-values');
+    let hasParcels = false;
+    for (const property of activeModel.rows) {
+      const calc = summary.properties.get(property.key);
+      const part = calc.parts[heirIndex];
+      if (!part) continue;
+      hasParcels = true;
+      const reason = calc.count === 0 ? 'sem interessados (÷ ' + activeModel.heirs.length + ')'
+        : calc.count > 1 ? 'em disputa (÷ ' + calc.count + ')' : 'exclusivo';
+      parcels.append(detailLine(property.address + ' · ' + reason, money(part)));
+    }
+    if (!hasParcels) parcels.append(make('p', 'Nenhuma parcela atribuída no momento.'));
+    showDetails('Cálculo de ' + name, [box, parcels]);
+  }
+
+  byId('metric-gross')?.addEventListener('click', () => {
+    if (!activeGetSummary) return;
+    const s = activeGetSummary();
+    showDetails('Monte-mor bruto', [make('p', 'Soma das médias das avaliações de todos os imóveis antes de depreciações: ' + money(s.gross) + '.', 'detail-values')]);
+  });
+  byId('metric-net')?.addEventListener('click', () => {
+    if (!activeGetSummary) return;
+    const s = activeGetSummary();
+    showDetails('Monte-mor líquido', [make('p', 'Soma dos valores líquidos após descontos de depreciação: ' + money(s.net) + '. Diferença para o bruto: ' + money(s.gross - s.net) + '.', 'detail-values')]);
+  });
+  byId('metric-quota')?.addEventListener('click', () => {
+    if (!activeGetSummary || !activeModel) return;
+    const s = activeGetSummary();
+    showDetails('Cota média por herdeiro', [make('p', money(s.net) + ' ÷ ' + activeModel.heirs.length + ' herdeiros = ' + money(s.quota) + ' por pessoa. Valores abaixo ou acima dessa média ficam destacados em vermelho.', 'detail-values')]);
+  });
 
   function numberField(value, title, max, update) {
     const input = make('input', null, 'field money');
@@ -152,93 +317,27 @@ const InheritanceView = (() => {
       const raw = input.value.trim().replace(/\s/g,'');
       const grouped = raw.includes(',') || /^\d{1,3}(?:\.\d{3})+$/.test(raw);
       const parsed = grouped ? raw.replace(/\./g,'').replace(',','.') : raw;
-      const value = Number(parsed);
+      const numeric = Number(parsed);
       if (raw === '') { input.setCustomValidity(''); update(null); return; }
-      if (!/^\d+(?:\.\d{1,2})?$/.test(parsed) || value > max) {
+      if (!/^\d+(?:\.\d{1,2})?$/.test(parsed) || numeric > max) {
         input.setCustomValidity(max === 100 ? 'Informe uma porcentagem entre 0 e 100.' : 'Informe um valor positivo com até dois centavos.');
         return;
       }
       input.setCustomValidity('');
-      update(value);
+      update(numeric);
     });
     return input;
   }
+
   function selectField(values, current, label, onChange, blank = false) {
     const select = make('select',null,'field');
     select.setAttribute('aria-label',label);
-    if (blank) select.add(new Option('Selecionar condição',''));
+    if (blank) select.add(new Option('Selecionar',''));
     for (const value of new Set(current ? [...values,current] : values)) select.add(new Option(value,value));
     select.value = current;
     select.addEventListener('change',() => onChange(select.value));
     return select;
   }
-
-  function renderWishes(button, property, people) {
-    const selected = JSON.stringify(property.interests);
-    if (button.dataset.selected === selected) return;
-    button.dataset.selected = selected;
-    button.replaceChildren();
-    if (!property.interests.length) button.append(make('span','Selecionar','muted'));
-    people.forEach((person,index) => {
-      if (property.interests.includes(person)) button.append(make('span',person,'chip tone' + index));
-    });
-    button.setAttribute('aria-label',group(property.address,'Desejo') + ': ' + (property.interests.join(', ') || 'nenhum interessado'));
-  }
-
-  function openMenu(button, property, people, update) {
-    if (menu.matches(':popover-open')) menu.hidePopover();
-    hideTip();
-    anchor?.setAttribute('aria-expanded','false');
-    anchor = button;
-    button.setAttribute('aria-expanded','true');
-    menu.setAttribute('aria-label','Interessados em ' + property.address);
-    menu.replaceChildren(make('strong','Marque quem quer este imóvel'));
-    const boxes = [];
-    people.forEach((person,index) => {
-      const label = node('label',null,null,menu);
-      const box = node('input',null,null,label);
-      box.type = 'checkbox';
-      box.checked = property.interests.includes(person);
-      label.append(make('span',person,'chip tone' + index));
-      boxes.push(box);
-      box.addEventListener('change',() => update(people.filter((_,i) => boxes[i].checked)));
-    });
-    const controls = node('div',null,'menu-buttons',menu);
-    action('Deixar vazio','',() => {
-      boxes.forEach(box => {box.checked = false;});
-      update([]);
-    },controls);
-    action('Concluir','primary',() => {
-      menu.hidePopover();
-      button.focus();
-    },controls);
-    menu.showPopover();
-    place(menu,button);
-    (boxes.find(box => box.checked) ?? boxes[0])?.focus({preventScroll:true});
-  }
-  menu.addEventListener('toggle',event => {
-    if (event.newState === 'closed' && !menu.matches(':popover-open')) {
-      anchor?.setAttribute('aria-expanded','false');
-      anchor = undefined;
-    }
-  });
-  document.addEventListener('keydown',event => {
-    if (event.key !== 'Escape') return;
-    hideTip();
-    if (menu.matches(':popover-open')) {
-      const source = anchor;
-      menu.hidePopover();
-      source?.focus();
-    }
-  });
-  byId('sheet-scroll').addEventListener('scroll',() => {
-    hideTip();
-    if (anchor && menu.matches(':popover-open')) place(menu,anchor);
-  });
-  window.addEventListener('resize',() => {
-    hideTip();
-    if (anchor && menu.matches(':popover-open')) place(menu,anchor);
-  });
 
   function rowDetail(property, calculation, edit) {
     const grid = make('div',null,'detail-grid');
@@ -262,10 +361,10 @@ const InheritanceView = (() => {
     renderCurrentDetails = () => {
       const current = calculation();
       valueBox.replaceChildren(
-        make('p','Média das avaliações: ' + money(current.gross)),
-        make('p','Desconto por depreciação: ' + money(current.gross == null ? null : Math.round(current.gross) - current.net)),
-        make('p','Valor líquido: ' + money(current.net)),
-        ...current.parts.flatMap((amount,index) => amount ? [make('p',current.people[index] + ' recebe ' + money(amount))] : [])
+        detailLine('Média das avaliações', money(current.gross)),
+        detailLine('Desconto por depreciação', money(current.gross == null ? null : Math.round(current.gross) - current.net)),
+        detailLine('Valor líquido', money(current.net)),
+        ...current.parts.flatMap((amount,index) => amount ? [detailLine('Parcela · ' + current.people[index], money(amount))] : [])
       );
     };
     activeKey = property.key;
@@ -273,98 +372,351 @@ const InheritanceView = (() => {
     showDetails(property.address,[grid,valueBox,details]);
   }
 
-  function render(model, getSummary, edit) {
-    if (menu.matches(':popover-open')) menu.hidePopover();
-    headline.length = 0;
+  function renderHeirChart(model, summary) {
+    const container = byId('heir-chart');
+    if (!container) return;
+    byId('rail-quota-label').textContent = money(summary.quota);
+    const maxVal = Math.max(summary.quota * 1.15, ...summary.totals, 1);
+    const quotaPct = Math.min(96, Math.max(4, (summary.quota / maxVal) * 100));
+
+    const fragment = document.createDocumentFragment();
+    model.heirs.forEach((name, index) => {
+      const total = summary.totals[index];
+      const balance = summary.balances[index];
+      const state = summary.balanceStates[index];
+      const isOff = state !== 'balanced';
+      const barPct = Math.min(100, Math.max(0, (total / maxVal) * 100));
+      const sharePct = summary.net > 0 ? (total / summary.net) * 100 : 0;
+
+      const card = make('button', null, 'heir-card' + (isOff ? ' is-off-average' : ' is-balanced'));
+      card.type = 'button';
+      card.setAttribute('aria-label', 'Ver detalhes do cálculo de ' + name + ': ' + money(total));
+      card.addEventListener('click', () => openHeirBreakdown(index));
+
+      const top = node('div', null, 'heir-card-top', card);
+      const identity = node('div', null, 'heir-identity', top);
+      node('span', null, 'heir-swatch tone' + index, identity);
+      node('span', name, 'heir-name', identity);
+      node('span', summary.counts[index] + (summary.counts[index] === 1 ? ' bem' : ' bens'), 'heir-count mono', top);
+
+      const amount = node('span', money(total), 'heir-total mono ' + (isOff ? 'val-danger' : 'val-ok'), card);
+      amount.dataset.balanceState = state;
+
+      const svg = svgEl('svg', {
+        class: 'heir-bar-svg',
+        viewBox: '0 0 220 12',
+        preserveAspectRatio: 'none',
+        'aria-hidden': 'true'
+      });
+      svg.append(svgEl('rect', {x: 0, y: 2.5, width: 220, height: 7, rx: 2, class: 'bar-track'}));
+      const fillWidth = Math.max(total > 0 ? 3 : 0, (barPct / 100) * 220);
+      svg.append(svgEl('rect', {
+        x: 0,
+        y: 2.5,
+        width: fillWidth.toFixed(1),
+        height: 7,
+        rx: 2,
+        class: 'bar-fill ' + (isOff ? 'bar-off' : 'bar-ok')
+      }));
+      const qx = ((quotaPct / 100) * 220).toFixed(1);
+      svg.append(svgEl('line', {x1: qx, y1: 0, x2: qx, y2: 12, class: 'bar-quota-line'}));
+      card.append(svg);
+
+      const bottom = node('div', null, 'heir-card-bottom', card);
+      const deltaLabel = state === 'below'
+        ? signedMoney(balance) + ' · Abaixo'
+        : state === 'above'
+          ? signedMoney(balance) + ' · Acima'
+          : 'Na média';
+      node('span', deltaLabel, 'heir-delta mono ' + (isOff ? 'val-danger' : 'val-ok'), bottom);
+      node('span', percentFormatter.format(sharePct) + '%', 'heir-share mono', bottom);
+
+      fragment.append(card);
+    });
+
+    container.replaceChildren(fragment);
+  }
+
+  function renderDeviationChart(model, summary) {
+    const container = byId('deviation-chart');
+    if (!container) return;
+    const maxAbs = Math.max(...summary.balances.map(Math.abs), 1);
+
+    const fragment = document.createDocumentFragment();
+
+    const header = make('div', null, 'dev-axis-labels');
+    node('span', '← Abaixo', 'dev-axis-left', header);
+    node('span', 'Média', 'dev-axis-center', header);
+    node('span', 'Acima →', 'dev-axis-right', header);
+    fragment.append(header);
+
+    model.heirs.forEach((name, index) => {
+      const balance = summary.balances[index];
+      const state = summary.balanceStates[index];
+      const isOff = state !== 'balanced';
+
+      const row = make('div', null, 'dev-row');
+      node('span', name, 'dev-name', row);
+
+      const svg = svgEl('svg', {
+        class: 'dev-svg',
+        viewBox: '0 0 180 14',
+        preserveAspectRatio: 'none',
+        'aria-hidden': 'true'
+      });
+      svg.append(svgEl('rect', {x: 0, y: 4, width: 180, height: 6, rx: 2, class: 'bar-track'}));
+      svg.append(svgEl('line', {x1: 90, y1: 0, x2: 90, y2: 14, class: 'dev-zero-line'}));
+
+      if (isOff) {
+        const len = Math.max(4, (Math.abs(balance) / maxAbs) * 86);
+        const x = balance < 0 ? 90 - len : 90;
+        svg.append(svgEl('rect', {
+          x: x.toFixed(1),
+          y: 3,
+          width: len.toFixed(1),
+          height: 8,
+          rx: 2,
+          class: 'bar-off'
+        }));
+      } else {
+        svg.append(svgEl('circle', {cx: 90, cy: 7, r: 3.5, class: 'bar-ok'}));
+      }
+      row.append(svg);
+
+      node('span', isOff ? compactSigned(balance) : 'R$ 0', 'dev-val mono ' + (isOff ? 'val-danger' : 'val-ok'), row);
+      fragment.append(row);
+    });
+
+    container.replaceChildren(fragment);
+  }
+
+  function renderStatusChart(summary) {
+    const container = byId('status-chart');
+    if (!container) return;
+    const totalCount = summary.counters.all || 1;
+    const items = [
+      {key: 'single', filter: 'all', label: 'Definidos (1 interessado)', cls: 'seg-single', ...summary.statusBreakdown.single},
+      {key: 'disputed', filter: 'disputed', label: 'Em disputa', cls: 'seg-disputed', ...summary.statusBreakdown.disputed},
+      {key: 'unassigned', filter: 'unassigned', label: 'Sem interessados', cls: 'seg-unassigned', ...summary.statusBreakdown.unassigned}
+    ];
+
+    const svg = svgEl('svg', {
+      class: 'stacked-bar-svg',
+      viewBox: '0 0 320 12',
+      preserveAspectRatio: 'none',
+      role: 'img',
+      'aria-label': 'Distribuição dos imóveis por situação'
+    });
+    svg.append(svgEl('rect', {x: 0, y: 0, width: 320, height: 12, rx: 3, class: 'bar-track'}));
+    let cursor = 0;
+    for (const item of items) {
+      if (!item.count) continue;
+      const width = (item.count / totalCount) * 320;
+      svg.append(svgEl('rect', {
+        x: cursor.toFixed(1),
+        y: 0,
+        width: Math.max(2, width).toFixed(1),
+        height: 12,
+        class: item.cls
+      }));
+      cursor += width;
+    }
+
+    const list = make('div', null, 'chart-legend');
+    for (const item of items) {
+      const row = make('button', null, 'legend-row');
+      row.type = 'button';
+      row.addEventListener('click', () => activeSelectFilter?.(item.filter));
+      const left = node('span', null, 'legend-label-wrap', row);
+      node('span', null, 'legend-dot ' + item.cls, left);
+      node('span', item.label, 'legend-name', left);
+      const right = node('span', null, 'legend-values mono', row);
+      node('span', item.count + (item.count === 1 ? ' bem' : ' bens'), 'legend-count', right);
+      node('span', money(item.net), 'legend-money', right);
+      list.append(row);
+    }
+
+    container.replaceChildren(svg, list);
+  }
+
+  function renderConditionChart(summary) {
+    const container = byId('condition-chart');
+    if (!container) return;
+    const layout = make('div', null, 'donut-layout');
+
+    const size = 104;
+    const radius = 38;
+    const circumference = 2 * Math.PI * radius;
+    const svg = svgEl('svg', {
+      class: 'donut-svg',
+      viewBox: '0 0 ' + size + ' ' + size,
+      width: size,
+      height: size,
+      role: 'img',
+      'aria-label': 'Proporção do valor líquido por condição do imóvel'
+    });
+    svg.append(svgEl('circle', {
+      cx: size / 2,
+      cy: size / 2,
+      r: radius,
+      fill: 'none',
+      stroke: '#e6ebe7',
+      'stroke-width': 13
+    }));
+
+    let offset = 0;
+    for (const item of summary.conditionBreakdown) {
+      const fraction = summary.net > 0 ? item.share : (summary.counters.all > 0 ? item.count / summary.counters.all : 0);
+      if (fraction <= 0) continue;
+      const dash = fraction * circumference;
+      const color = CONDITION_COLORS[item.key] || CONDITION_COLORS['sem-condicao'];
+      svg.append(svgEl('circle', {
+        cx: size / 2,
+        cy: size / 2,
+        r: radius,
+        fill: 'none',
+        stroke: color,
+        'stroke-width': 13,
+        'stroke-dasharray': dash.toFixed(2) + ' ' + (circumference - dash).toFixed(2),
+        'stroke-dashoffset': (-offset).toFixed(2),
+        transform: 'rotate(-90 ' + (size / 2) + ' ' + (size / 2) + ')'
+      }));
+      offset += dash;
+    }
+
+    const centerCount = svgEl('text', {x: size / 2, y: size / 2 - 2, 'text-anchor': 'middle', class: 'donut-center-num'});
+    centerCount.textContent = String(summary.counters.all);
+    const centerSub = svgEl('text', {x: size / 2, y: size / 2 + 12, 'text-anchor': 'middle', class: 'donut-center-sub'});
+    centerSub.textContent = summary.counters.all === 1 ? 'imóvel' : 'imóveis';
+    svg.append(centerCount, centerSub);
+
+    const legend = make('div', null, 'donut-legend');
+    for (const item of summary.conditionBreakdown) {
+      const row = node('div', null, 'donut-row', legend);
+      const left = node('span', null, 'legend-label-wrap', row);
+      const dot = make('span', null, 'legend-dot');
+      dot.style.backgroundColor = CONDITION_COLORS[item.key] || CONDITION_COLORS['sem-condicao'];
+      left.append(dot, make('span', item.label, 'legend-name'));
+      const right = node('span', null, 'donut-right mono', row);
+      node('span', percentFormatter.format(item.share * 100) + '%', 'donut-pct', right);
+      node('span', money(item.net), 'legend-money', right);
+    }
+
+    layout.append(svg, legend);
+    container.replaceChildren(layout);
+  }
+
+  function render(model, getSummary, edit, selectFilter) {
+    activeModel = model;
+    activeGetSummary = getSummary;
+    activeSelectFilter = selectFilter;
+    closeMenu();
     views.clear();
     visible = 0;
-    const letters = make('tr',null,'letters');
-    rowIndex(letters,'');
-    for (const letter of 'ABCDEFGHI') cell(letters,letter,'','th');
-    const upper = make('tr',null,'summary-row');
-    rowIndex(upper,1);
-    cell(upper,'');
-    cell(upper,'');
-    cell(upper,'');
-    cell(upper,'');
-    cell(upper,'HERDEIROS','merged summary-start summary-top summary-end','th').colSpan = 5;
-    const labels = make('tr',null,'summary-row');
-    rowIndex(labels,2);
-    cell(labels,'TOTAL','merged summary-start summary-top summary-bottom','th').rowSpan = 2;
-    cell(labels,'MONTE-MOR','summary-label summary-top','th');
-    cell(labels,'VALOR POR HERDEIRO','summary-label summary-top summary-end','th');
-    cell(labels,'');
-    model.heirs.forEach((name,index) => cell(labels,name,'summary-label tint tone' + index + (index === 0 ? ' summary-start' : index === 4 ? ' summary-end' : ''),'th'));
-    const balances = make('tr',null,'summary-row');
-    rowIndex(balances,3);
-    headline.push(moneyButton(cell(balances,'','summary-cell summary-bottom'),'Como calcular o monte-mor',() => 'Soma das médias das avaliações de todos os imóveis. Total bruto: ' + money(getSummary().gross) + '.', 'Monte-mor'));
-    headline.push(moneyButton(cell(balances,'','summary-cell summary-bottom summary-end'),'Como calcular o valor por herdeiro',() => money(getSummary().gross) + ' ÷ ' + model.heirs.length + ' = ' + money(getSummary().grossQuota) + '. A divisão simulada usa a cota líquida de ' + money(getSummary().quota) + '.', 'Valor por herdeiro'));
-    cell(balances,'');
-    model.heirs.forEach((name,index) => headline.push(moneyButton(cell(balances,'','summary-cell summary-bottom tint tone' + index + (index === 0 ? ' summary-start' : index === 4 ? ' summary-end' : '')),
-      'Como calcular o total de ' + name,() => 'Soma das parcelas dos imóveis atribuídas a ' + name + ': ' + money(getSummary().totals[index]) + '. Saldo da cota líquida: ' + money(getSummary().balances[index]) + '.',name)));
-    const line = make('tr',null,'summary-row');
-    rowIndex(line,4);
-    cell(line,'').colSpan = 9;
-    const columns = make('tr',null,'columns');
-    rowIndex(columns,5);
-    ['Imóveis','Desejo','Herdeiro','Endereço',...model.labels,'Média das avaliações','Condição do imóvel'].forEach((name,index) => {
-      cell(columns,name,index >= 4 && index <= 7 ? 'valuation-head' : '','th').scope = 'col';
-    });
-    tableHead.replaceChildren(letters,upper,labels,balances,line,columns);
-    const fragment = document.createDocumentFragment();
-    for (const property of model.rows) {
-      const row = node('tr',null,null,fragment);
-      const change = (field,value,index) => edit(property.key,field,value,index);
-      rowIndex(row,property.row);
-      const photoCell = cell(row,'','photo-cell');
-      const path = InheritanceModel.photoFor(property.address);
-      if (path) {
-        const button = action('Imagem','photo-button',() => openPhoto(property,path),photoCell);
-        button.setAttribute('aria-label',group(property.address,'Ampliar imagem'));
-        const small = picture(path,'');
-        small.loading = 'lazy';
-        small.addEventListener('error',() => {
-          hideTip();
-          photoCell.replaceChildren(make('span','Foto indisponível','muted'));
-        });
-        button.prepend(small);
-        help(button,() => [picture(path,'Foto de ' + property.address),make('p','Clique para ampliar')]);
-      } else if (property.image) {
-        const external = node('a','Abrir foto original','muted',photoCell);
-        external.href = property.image;
-        external.target = '_blank';
-        external.rel = 'noopener noreferrer';
-      } else {
-        photoCell.append(make('span','Sem foto','muted'));
-      }
-      const wish = action(null,'wish-trigger',() => {
-        if (anchor === wish && menu.matches(':popover-open')) menu.hidePopover();
-        else openMenu(wish,property,model.heirs,value => change('interests',value));
-      },cell(row,''));
-      wish.setAttribute('aria-controls',menu.id);
-      wish.setAttribute('aria-expanded','false');
-      const owner = cell(row,property.incumbent || '—','owner');
-      const ownerIndex = model.heirs.findIndex(name => Workbook.normalize(property.incumbent).includes(Workbook.normalize(name)));
-      if (ownerIndex !== -1) owner.classList.add('tint','tone' + ownerIndex);
-      const placeCell = cell(row,'');
-      const current = () => ({...getSummary().properties.get(property.key), people:model.heirs});
-      const address = action(property.address,'address-button',() => rowDetail(property,current,change),placeCell);
-      address.setAttribute('aria-label',group(property.address,'Ver detalhes'));
-      help(address,() => [make('p','Valor líquido: ' + money(current().net)), make('p','Ocupação: ' + property.occupancy),make('p','Clique para editar ou ver a divisão.')]);
-      const status = node('span',null,'badge',placeCell);
-      const divergent = node('p',null,'muted',placeCell);
-      property.values.forEach((value,index) => cell(row,'').append(numberField(value,group(property.address,model.labels[index]),1e10,amount => change('values',amount,index))));
-      const average = moneyButton(cell(row,''),group(property.address,'Como calcular a média'),() => {
-        const values = property.values.filter(Number.isFinite);
-        if (!values.length) return 'Informe ao menos uma avaliação para calcular a média.';
-        return '(' + values.map(value => money(value * 100)).join(' + ') + ') ÷ ' + values.length + ' = ' + money(current().gross) + '.';
-      },'Média das avaliações · ' + property.address);
-      const condition = selectField(model.conditions,property.condition,group(property.address,'Condição do imóvel'),value => change('condition',value),true);
-      cell(row,'').append(condition);
-      const search = Workbook.normalize(property.address + ' ' + property.incumbent);
-      views.set(property.key,{row,wish,status,divergent,average,condition,property,search});
+
+    // Clean Editorial Table Header (no Excel column letters or row indices)
+    const headerRow = make('tr');
+    const columns = [
+      {label: 'Imagem', cls: 'th-photo'},
+      {label: 'Imóvel', cls: 'th-address'},
+      {label: 'Desejo', cls: 'th-wish'},
+      {label: 'Herdeiro', cls: 'th-heir'},
+      {label: model.labels[0] || 'Avaliação 1', cls: 'th-num'},
+      {label: model.labels[1] || 'Avaliação 2', cls: 'th-num'},
+      {label: model.labels[2] || 'Avaliação 3', cls: 'th-num'},
+      {label: 'Média', cls: 'th-num'},
+      {label: 'Condição', cls: 'th-cond'}
+    ];
+    for (const col of columns) {
+      const th = node('th', col.label, col.cls, headerRow);
+      th.scope = 'col';
     }
-    tableRows.replaceChildren(fragment);
+    head.replaceChildren(headerRow);
+
+    const fragment = document.createDocumentFragment();
+
+    model.rows.forEach((property, rowIdx) => {
+      const row = make('tr', null, 'ledger-row');
+      const change = (field, value, index) => edit(property.key, field, value, index);
+      const current = () => ({...getSummary().properties.get(property.key), people: model.heirs});
+
+      // Col 1: Building Photograph Thumbnail (always rendered with deterministic real building fallback)
+      const photoCell = node('td', null, 'cell-photo', row);
+      let activePhotoPath = InheritanceModel.photoFor(property.address, rowIdx);
+      const photoBtn = action(null, 'photo-button', () => openPhoto(property, activePhotoPath), photoCell);
+      photoBtn.setAttribute('aria-label', group(property.address, 'Ampliar foto do imóvel'));
+      const thumb = picture(activePhotoPath, 'Foto de ' + property.address, 'photo-thumb');
+      thumb.loading = 'lazy';
+      thumb.addEventListener('error', () => {
+        if (thumb.dataset.fallbackUsed) return;
+        thumb.dataset.fallbackUsed = '1';
+        activePhotoPath = InheritanceModel.fallbackPhoto(rowIdx);
+        thumb.src = activePhotoPath;
+      });
+      photoBtn.append(thumb);
+      help(photoBtn, () => [picture(activePhotoPath, 'Foto de ' + property.address), make('p', property.address), make('p', 'Clique para ampliar')]);
+
+      // Col 2: Property Address + Unboxed Semantic Status + Conflicts
+      const addrCell = node('td', null, 'cell-address', row);
+      const addressBtn = action(property.address, 'address-button', () => rowDetail(property, current, change), addrCell);
+      addressBtn.setAttribute('aria-label', group(property.address, 'Ver detalhes e depreciação'));
+      const meta = node('div', null, 'row-meta', addrCell);
+      const status = node('span', null, 'row-status', meta);
+      const occNote = node('span', null, 'row-occ', meta);
+      const divergent = node('span', null, 'divergent-note', meta);
+
+      // Col 3: Desejo Dropdown Selector (exact dropdown behavior like the document)
+      const wishCell = node('td', null, 'cell-wish', row);
+      const wishTrigger = action(null, 'wish-trigger', () => {
+        openMenu(wishTrigger, property, model.heirs, selected => change('interests', selected));
+      }, wishCell);
+      wishTrigger.setAttribute('aria-haspopup', 'dialog');
+      wishTrigger.setAttribute('aria-expanded', 'false');
+      wishTrigger.setAttribute('aria-label', group(property.address, 'Escolher interessados'));
+
+      // Col 4: Herdeiro (incumbent / posse)
+      const heirCell = node('td', null, 'cell-heir', row);
+      if (property.incumbent) {
+        const ownerIndex = model.heirs.findIndex(name => Workbook.normalize(property.incumbent).includes(Workbook.normalize(name)));
+        const ownerWrap = node('span', null, 'owner-badge' + (ownerIndex !== -1 ? ' tone' + ownerIndex : ''), heirCell);
+        if (ownerIndex !== -1) node('span', null, 'heir-swatch tone' + ownerIndex, ownerWrap);
+        node('span', property.incumbent, 'owner-text', ownerWrap);
+      } else {
+        node('span', '—', 'cell-empty', heirCell);
+      }
+
+      // Col 5-7: 3 Editable Appraisal Values
+      property.values.forEach((value, index) => {
+        const valCell = node('td', null, 'cell-val', row);
+        valCell.append(numberField(value, group(property.address, model.labels[index]), 1e10, amount => change('values', amount, index)));
+      });
+
+      // Col 8: Average Valuation (Bold Single-Line Tabular)
+      const avgCell = node('td', null, 'cell-avg', row);
+      const average = action('—', 'calc-button mono', () => {
+        const values = property.values.filter(Number.isFinite);
+        const explanation = !values.length
+          ? 'Informe ao menos uma avaliação para calcular a média.'
+          : '(' + values.map(v => money(v * 100)).join(' + ') + ') ÷ ' + values.length + ' = ' + money(current().gross) + '.';
+        showDetails('Média das avaliações · ' + property.address, [make('p', explanation, 'detail-values')]);
+      }, avgCell);
+      average.setAttribute('aria-label', group(property.address, 'Como calcular a média'));
+      const netNote = node('span', '', 'avg-net-note mono', avgCell);
+      netNote.hidden = true;
+
+      // Col 9: Condition Select
+      const condCell = node('td', null, 'cell-cond', row);
+      const condition = selectField(model.conditions, property.condition, group(property.address, 'Condição do imóvel'), value => change('condition', value), true);
+      condCell.append(condition);
+
+      const search = Workbook.normalize(property.address + ' ' + property.incumbent + ' ' + property.condition);
+      views.set(property.key, {
+        row, wishTrigger, status, occNote, divergent, average, netNote, condition, property, search
+      });
+      fragment.append(row);
+    });
+
+    tbody.replaceChildren(fragment);
     byId('results').hidden = false;
     byId('export').hidden = false;
     byId('print').hidden = false;
@@ -376,7 +728,7 @@ const InheritanceView = (() => {
   }
 
   function showCount() {
-    const text = visible + ' de ' + views.size + ' imóveis.';
+    const text = visible + ' de ' + views.size + ' imóveis exibidos.';
     const count = byId('row-count');
     if (count.textContent !== text) count.textContent = text;
   }
@@ -384,71 +736,119 @@ const InheritanceView = (() => {
   function filterRows(filter, query) {
     visible = 0;
     for (const view of views.values()) {
-      const shown = matches(view,filter,query);
+      const shown = matches(view, filter, query);
       if (view.row.hidden === shown) view.row.hidden = !shown;
       visible += Number(shown);
     }
     showCount();
   }
 
-  function refresh(model,summary,filter,query,changedKey) {
-    [summary.gross,summary.grossQuota,...summary.totals].forEach((value,i) => setMoney(headline[i],value));
-    const counters = {...summary.counters,below:0};
-    const fresh = model.heirs.map((name,index) => {
-      const row = make('tr');
-      cell(row,name);
-      cell(row,summary.counts[index] + ' imóvel(is)');
-      cell(row,money(summary.totals[index]));
-      const balance = summary.balances[index];
-      const below = balance <= -0.5;
-      if (below) counters.below++;
-      const td = cell(row,'');
-      td.append(make('span',money(balance) + (below ? ' · Abaixo da cota' : ''),below ? 'badge danger' : ''));
-      return row;
-    });
-    byId('shares').replaceChildren(...fresh);
+  function refresh(model, summary, filter, query, changedKey) {
+    // Financial Summary Strip (below top overview charts)
+    byId('metric-gross').textContent = money(summary.gross);
+    byId('metric-net').textContent = money(summary.net);
+    byId('metric-quota').textContent = money(summary.quota);
+    const balanceStatus = byId('metric-balance-status');
+    if (summary.offAverageCount > 0) {
+      balanceStatus.textContent = summary.offAverageCount + ' de ' + model.heirs.length + ' herdeiros fora da média';
+      balanceStatus.className = 'metric-subtext val-danger';
+    } else {
+      balanceStatus.textContent = 'Todos os herdeiros na média';
+      balanceStatus.className = 'metric-subtext val-ok';
+    }
+
+    const counters = {...summary.counters, below: summary.offAverageCount};
+
     const updateRow = view => {
       const property = view.property;
       const item = summary.properties.get(property.key);
       view.row.dataset.status = item.status;
-      renderWishes(view.wish,property,model.heirs);
-      view.status.textContent = item.status === 'disputed' ? item.count + ' interessados' : item.status === 'unassigned' ? 'Sem interessados' : '';
-      view.status.className = 'badge ' + (item.status === 'disputed' ? 'danger' : 'warn');
-      view.status.hidden = item.status === 'single';
-      view.divergent.textContent = property.divergent.length ? 'Conferir: ' + property.divergent.join(', ') : '';
-      setMoney(view.average,item.gross);
+
+      renderWishes(view.wishTrigger, property.interests, model.heirs);
+
+      if (item.status === 'disputed') {
+        view.status.textContent = 'Em disputa · ' + item.count + ' interessados';
+        view.status.className = 'row-status danger';
+      } else if (item.status === 'unassigned') {
+        view.status.textContent = 'Sem interessados';
+        view.status.className = 'row-status warn';
+      } else {
+        view.status.textContent = 'Exclusivo · ' + property.interests[0];
+        view.status.className = 'row-status ok';
+      }
+
+      if (property.depreciation) {
+        view.occNote.textContent = property.occupancy + ' · Deprec. ' + property.depreciation + '%';
+        view.occNote.hidden = false;
+      } else if (property.occupancy && property.occupancy !== 'A confirmar') {
+        view.occNote.textContent = property.occupancy;
+        view.occNote.hidden = false;
+      } else {
+        view.occNote.textContent = '';
+        view.occNote.hidden = true;
+      }
+
+      view.divergent.textContent = property.divergent.length ? 'Conflito: ' + property.divergent.join(', ') : '';
+      view.divergent.hidden = !property.divergent.length;
+
+      view.average.textContent = money(item.gross);
+      if (property.depreciation) {
+        view.netNote.textContent = 'Líq. ' + money(item.net);
+        view.netNote.hidden = false;
+      } else {
+        view.netNote.textContent = '';
+        view.netNote.hidden = true;
+      }
+
       view.condition.className = 'field condition-select condition-' + Workbook.normalize(property.condition);
     };
+
     if (changedKey) {
       const view = views.get(changedKey);
-      updateRow(view);
-      const show = matches(view,filter,query);
-      if (view.row.hidden === show) {
-        view.row.hidden = !show;
-        visible += show ? 1 : -1;
+      if (view) {
+        updateRow(view);
+        const show = matches(view, filter, query);
+        if (view.row.hidden === show) {
+          view.row.hidden = !show;
+          visible += show ? 1 : -1;
+        }
+        showCount();
       }
-      showCount();
     } else {
       for (const view of views.values()) updateRow(view);
-      filterRows(filter,query);
+      filterRows(filter, query);
     }
+
     if (changedKey === activeKey) renderCurrentDetails?.();
-    for (const [key,value] of Object.entries(counters)) byId(key).textContent = value;
-    byId('distribution-note').textContent = 'Monte-mor líquido: ' + money(summary.net) + '. Cota líquida por herdeiro: ' + money(summary.quota) + '. '
-      + 'Sem interessados, divida entre todos. Em disputa, a simulação divide entre os interessados.'
-      + (counters.divergent ? ' Confira as divergências. Avaliações conflitantes usam o primeiro arquivo até revisão.' : '');
+
+    for (const [key, value] of Object.entries(counters)) {
+      const target = byId(key);
+      if (target) target.textContent = value;
+    }
+
+    const divergentBtn = byId('filter-divergent');
+    if (divergentBtn) divergentBtn.hidden = counters.divergent === 0;
+
+    byId('distribution-note').textContent = 'Sem interessados: divide entre todos · Em disputa: divide entre os interessados.'
+      + (counters.divergent ? ' Conflitos ocorrem quando duas planilhas trazem valores diferentes para o mesmo imóvel.' : '');
+
+    // Live-update top-of-page heir calculations and all 3 visual charts
+    renderHeirChart(model, summary);
+    renderDeviationChart(model, summary);
+    renderStatusChart(summary);
+    renderConditionChart(summary);
   }
 
-  function message(text,error = false) {
+  function message(text, error = false) {
     const paragraph = byId('message');
     paragraph.textContent = text;
     paragraph.hidden = !text;
-    paragraph.classList.toggle('error',error);
+    paragraph.classList.toggle('error', error);
   }
 
   function chosen(files) {
-    byId('file-count').textContent = files.length ? files.length + ' arquivo(s) selecionado(s)' : 'Nenhum arquivo selecionado';
-    byId('file-list').replaceChildren(...files.map(file => make('li',file.name)));
+    byId('file-count').textContent = files.length ? files.length + ' arquivo(s) selecionado(s)' : 'Nenhum arquivo selecionado · ou arraste aqui';
+    byId('file-list').replaceChildren(...files.map(file => make('li', file.name)));
     byId('file-list').hidden = !files.length;
   }
 
