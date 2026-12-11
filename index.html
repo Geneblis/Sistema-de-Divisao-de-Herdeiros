@@ -36,59 +36,22 @@
   </header>
 
   <main class="page workspace">
-    <section class="import" aria-labelledby="import-title">
-      <div class="import-grid">
-        <div class="import-main">
-          <div class="import-heading">
-            <div class="import-copy">
-              <h1 id="import-title">Organize e simule a partilha dos imóveis</h1>
-              <p class="lead">Importe uma ou mais planilhas <strong>.xlsx</strong> do inventário. Todos os cálculos funcionam localmente no navegador, sem envio de dados.</p>
-            </div>
+    <section class="import" aria-label="Importar planilhas Excel">
+      <div id="file-area" class="dropzone">
+        <div class="dropzone-main">
+          <div class="file-picker">
+            <input id="files" type="file" accept=".xlsx" multiple>
+            <label for="files">Selecionar planilhas .xlsx</label>
           </div>
-
-          <div id="file-area" class="dropzone">
-            <div class="dropzone-main">
-              <div class="file-picker">
-                <input id="files" type="file" accept=".xlsx" multiple>
-                <label for="files">Selecionar planilhas .xlsx</label>
-              </div>
-              <span id="file-count" class="file-meta">Nenhum arquivo selecionado · ou arraste aqui</span>
-            </div>
-            <div class="import-actions">
-              <button class="btn-text" id="demo" type="button">Carregar exemplo</button>
-              <button class="primary" id="import" type="button" disabled>Importar selecionadas</button>
-            </div>
-          </div>
-
-          <ul id="file-list" aria-label="Arquivos selecionados" hidden></ul>
+          <span id="file-count" class="file-meta">Nenhum arquivo selecionado · ou arraste aqui</span>
         </div>
-
-        <aside class="import-guide" aria-label="Como funciona a partilha">
-          <ol class="guide-steps">
-            <li>
-              <span class="step-num">01.</span>
-              <div>
-                <h3>Reúna as propostas</h3>
-                <p>Importe uma ou várias cópias preenchidas da planilha com as preferências e avaliações de cada imóvel.</p>
-              </div>
-            </li>
-            <li>
-              <span class="step-num">02.</span>
-              <div>
-                <h3>Simule em tempo real</h3>
-                <p>Escolha interessados pela lista suspensa, edite valores linha a linha e acompanhe no topo os cálculos e gráficos de equilíbrio.</p>
-              </div>
-            </li>
-            <li>
-              <span class="step-num">03.</span>
-              <div>
-                <h3>Exporte o consolidado</h3>
-                <p>Gere a planilha Excel final com todas as fórmulas atualizadas ou imprima o resumo da partilha em PDF.</p>
-              </div>
-            </li>
-          </ol>
-        </aside>
+        <div class="import-actions">
+          <button class="btn-text" id="demo" type="button">Carregar exemplo</button>
+          <button class="primary" id="import" type="button" disabled>Importar selecionadas</button>
+        </div>
       </div>
+
+      <ul id="file-list" aria-label="Arquivos selecionados" hidden></ul>
     </section>
 
     <p class="message" id="message" role="status" hidden></p>
