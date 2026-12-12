@@ -86,6 +86,8 @@ const InheritanceView = (() => {
   let activeGetSummary;
   let activeModel;
   let activeSelectFilter;
+  let activeSelectCondition;
+  let currentConditionFilter = '';
 
   function place(popup, source) {
     const target = source.getBoundingClientRect();
@@ -220,7 +222,11 @@ const InheritanceView = (() => {
 
   function setZoom(value) {
     zoom = Math.min(300, Math.max(100, value));
-    byId('photo-large').style.width = zoom + '%';
+    const img = byId('photo-large');
+    const stage = photoDialog.querySelector('.photo-stage');
+    const zoomed = zoom > 100;
+    stage.classList.toggle('is-zoomed', zoomed);
+    img.style.width = zoomed ? zoom + '%' : '';
     byId('zoom-level').textContent = zoom + '%';
     byId('zoom-out').disabled = zoom <= 100;
     byId('zoom-in').disabled = zoom >= 300;
@@ -539,7 +545,12 @@ const InheritanceView = (() => {
     container.replaceChildren(svg, list);
   }
 
-  function renderConditionChart(summary) {
+  function conditionColor(item) {
+    if (item.key === 'sem-condicao') return item.count > 0 ? '#c78a1b' : CONDITION_COLORS['sem-condicao'];
+    return CONDITION_COLORS[item.key] || CONDITION_COLORS['sem-condicao'];
+  }
+
+  function renderConditionChart(summary, activeCondition = currentConditionFilter) {
     const container = byId('condition-chart');
     if (!container) return;
     const layout = make('div', null, 'donut-layout');
@@ -569,7 +580,7 @@ const InheritanceView = (() => {
       const fraction = summary.net > 0 ? item.share : (summary.counters.all > 0 ? item.count / summary.counters.all : 0);
       if (fraction <= 0) continue;
       const dash = fraction * circumference;
-      const color = CONDITION_COLORS[item.key] || CONDITION_COLORS['sem-condicao'];
+      const color = conditionColor(item);
       svg.append(svgEl('circle', {
         cx: size / 2,
         cy: size / 2,
@@ -592,24 +603,52 @@ const InheritanceView = (() => {
 
     const legend = make('div', null, 'donut-legend');
     for (const item of summary.conditionBreakdown) {
-      const row = node('div', null, 'donut-row', legend);
+      const isSelected = activeCondition === item.key;
+      const isUncond = item.key === 'sem-condicao';
+      const rowClasses = 'donut-row'
+        + (isUncond ? ' is-unconditioned' : '')
+        + (isUncond && item.count > 0 ? ' has-pending' : '');
+      const row = make('button', null, rowClasses);
+      row.type = 'button';
+      row.setAttribute('aria-pressed', String(isSelected));
+      row.title = isSelected ? 'Remover filtro de condição' : 'Filtrar imóveis: ' + item.label;
+      row.addEventListener('click', () => activeSelectCondition?.(item.key, true));
+
       const left = node('span', null, 'legend-label-wrap', row);
       const dot = make('span', null, 'legend-dot');
-      dot.style.backgroundColor = CONDITION_COLORS[item.key] || CONDITION_COLORS['sem-condicao'];
+      dot.style.backgroundColor = conditionColor(item);
       left.append(dot, make('span', item.label, 'legend-name'));
+
       const right = node('span', null, 'donut-right mono', row);
+      node('span', item.count + (item.count === 1 ? ' bem' : ' bens'), 'donut-count', right);
       node('span', percentFormatter.format(item.share * 100) + '%', 'donut-pct', right);
       node('span', money(item.net), 'legend-money', right);
+      legend.append(row);
     }
 
     layout.append(svg, legend);
     container.replaceChildren(layout);
   }
 
-  function render(model, getSummary, edit, selectFilter) {
+  function syncConditionFilterUi(summary, conditionFilter) {
+    renderConditionChart(summary, conditionFilter);
+    const clearBtn = byId('condition-filter-clear');
+    if (!clearBtn) return;
+    if (conditionFilter && conditionFilter !== 'sem-condicao') {
+      const entry = summary.conditionBreakdown.find(item => item.key === conditionFilter);
+      clearBtn.textContent = 'Condição: ' + (entry?.label || conditionFilter) + ' ×';
+      clearBtn.hidden = false;
+    } else {
+      clearBtn.hidden = true;
+    }
+  }
+
+  function render(model, getSummary, edit, selectFilter, selectCondition) {
     activeModel = model;
     activeGetSummary = getSummary;
     activeSelectFilter = selectFilter;
+    activeSelectCondition = selectCondition;
+    currentConditionFilter = '';
     closeMenu();
     views.clear();
     visible = 0;
@@ -635,33 +674,49 @@ const InheritanceView = (() => {
 
     const fragment = document.createDocumentFragment();
 
-    model.rows.forEach((property, rowIdx) => {
+    const renderPhotoFallback = (cell, property) => {
+      if (property.image) {
+        const external = make('a', 'Ver foto', 'photo-ext-link');
+        external.href = property.image;
+        external.target = '_blank';
+        external.rel = 'noopener noreferrer';
+        cell.replaceChildren(external);
+      } else {
+        cell.replaceChildren(make('span', 'Sem foto', 'no-photo'));
+      }
+    };
+
+    for (const property of model.rows) {
       const row = make('tr', null, 'ledger-row');
       const change = (field, value, index) => edit(property.key, field, value, index);
       const current = () => ({...getSummary().properties.get(property.key), people: model.heirs});
 
-      // Col 1: Building Photograph Thumbnail (always rendered with deterministic real building fallback)
+      // Col 1: Real Property Photograph from imagens/catalogo.js (no fake images)
       const photoCell = node('td', null, 'cell-photo', row);
-      let activePhotoPath = InheritanceModel.photoFor(property.address, rowIdx);
-      const photoBtn = action(null, 'photo-button', () => openPhoto(property, activePhotoPath), photoCell);
-      photoBtn.setAttribute('aria-label', group(property.address, 'Ampliar foto do imóvel'));
-      const thumb = picture(activePhotoPath, 'Foto de ' + property.address, 'photo-thumb');
-      thumb.loading = 'lazy';
-      thumb.addEventListener('error', () => {
-        if (thumb.dataset.fallbackUsed) return;
-        thumb.dataset.fallbackUsed = '1';
-        activePhotoPath = InheritanceModel.fallbackPhoto(rowIdx);
-        thumb.src = activePhotoPath;
-      });
-      photoBtn.append(thumb);
-      help(photoBtn, () => [picture(activePhotoPath, 'Foto de ' + property.address), make('p', property.address), make('p', 'Clique para ampliar')]);
+      const path = InheritanceModel.photoFor(property.address);
+      if (path) {
+        const photoBtn = action(null, 'photo-button', () => openPhoto(property, path), photoCell);
+        photoBtn.setAttribute('aria-label', group(property.address, 'Ampliar foto do imóvel'));
+        const thumb = picture(path, 'Foto de ' + property.address, 'photo-thumb');
+        thumb.loading = 'lazy';
+        thumb.addEventListener('error', () => {
+          hideTip();
+          renderPhotoFallback(photoCell, property);
+        });
+        photoBtn.append(thumb);
+        help(photoBtn, () => [picture(path, 'Foto de ' + property.address), make('p', property.address), make('p', 'Clique para ampliar')]);
+      } else {
+        renderPhotoFallback(photoCell, property);
+      }
 
-      // Col 2: Property Address + Unboxed Semantic Status + Conflicts
+      // Col 2: Property Address + Unboxed Semantic Status + Missing Condition + Conflicts
       const addrCell = node('td', null, 'cell-address', row);
       const addressBtn = action(property.address, 'address-button', () => rowDetail(property, current, change), addrCell);
       addressBtn.setAttribute('aria-label', group(property.address, 'Ver detalhes e depreciação'));
       const meta = node('div', null, 'row-meta', addrCell);
       const status = node('span', null, 'row-status', meta);
+      const missingCond = node('span', 'Sem condição', 'condition-missing-note', meta);
+      missingCond.hidden = true;
       const occNote = node('span', null, 'row-occ', meta);
       const divergent = node('span', null, 'divergent-note', meta);
 
@@ -711,10 +766,10 @@ const InheritanceView = (() => {
 
       const search = Workbook.normalize(property.address + ' ' + property.incumbent + ' ' + property.condition);
       views.set(property.key, {
-        row, wishTrigger, status, occNote, divergent, average, netNote, condition, property, search
+        row, wishTrigger, status, missingCond, occNote, divergent, average, netNote, condition, property, search
       });
       fragment.append(row);
-    });
+    }
 
     tbody.replaceChildren(fragment);
     byId('results').hidden = false;
@@ -722,9 +777,11 @@ const InheritanceView = (() => {
     byId('print').hidden = false;
   }
 
-  function matches(view, filter, query) {
-    return view.search.includes(query) && (filter === 'all' || filter === view.row.dataset.status
-      || (filter === 'divergent' && view.property.divergent.length > 0));
+  function matches(view, filter, query, conditionFilter = '') {
+    const statusOk = filter === 'all' || filter === view.row.dataset.status
+      || (filter === 'divergent' && view.property.divergent.length > 0);
+    const condOk = !conditionFilter || view.row.dataset.condition === conditionFilter;
+    return view.search.includes(query) && statusOk && condOk;
   }
 
   function showCount() {
@@ -733,17 +790,20 @@ const InheritanceView = (() => {
     if (count.textContent !== text) count.textContent = text;
   }
 
-  function filterRows(filter, query) {
+  function filterRows(filter, query, conditionFilter = '') {
+    currentConditionFilter = conditionFilter;
     visible = 0;
     for (const view of views.values()) {
-      const shown = matches(view, filter, query);
+      const shown = matches(view, filter, query, conditionFilter);
       if (view.row.hidden === shown) view.row.hidden = !shown;
       visible += Number(shown);
     }
     showCount();
+    if (activeGetSummary) syncConditionFilterUi(activeGetSummary(), conditionFilter);
   }
 
-  function refresh(model, summary, filter, query, changedKey) {
+  function refresh(model, summary, filter, query, changedKey, conditionFilter = '') {
+    currentConditionFilter = conditionFilter;
     // Financial Summary Strip (below top overview charts)
     byId('metric-gross').textContent = money(summary.gross);
     byId('metric-net').textContent = money(summary.net);
@@ -800,14 +860,20 @@ const InheritanceView = (() => {
         view.netNote.hidden = true;
       }
 
-      view.condition.className = 'field condition-select condition-' + Workbook.normalize(property.condition);
+      const condKey = InheritanceModel.conditionKey(property.condition);
+      const isMissingCond = condKey === 'sem-condicao';
+      view.row.dataset.condition = condKey;
+      view.row.dataset.missingCondition = String(isMissingCond);
+      view.missingCond.hidden = !isMissingCond;
+      view.condition.className = 'field condition-select ' + (isMissingCond ? 'condition-empty' : 'condition-' + condKey);
+      view.search = Workbook.normalize(property.address + ' ' + property.incumbent + ' ' + property.condition);
     };
 
     if (changedKey) {
       const view = views.get(changedKey);
       if (view) {
         updateRow(view);
-        const show = matches(view, filter, query);
+        const show = matches(view, filter, query, conditionFilter);
         if (view.row.hidden === show) {
           view.row.hidden = !show;
           visible += show ? 1 : -1;
@@ -816,7 +882,7 @@ const InheritanceView = (() => {
       }
     } else {
       for (const view of views.values()) updateRow(view);
-      filterRows(filter, query);
+      filterRows(filter, query, conditionFilter);
     }
 
     if (changedKey === activeKey) renderCurrentDetails?.();
@@ -829,6 +895,9 @@ const InheritanceView = (() => {
     const divergentBtn = byId('filter-divergent');
     if (divergentBtn) divergentBtn.hidden = counters.divergent === 0;
 
+    const uncondBtn = byId('filter-unconditioned');
+    if (uncondBtn) uncondBtn.classList.toggle('has-pending', counters.unconditioned > 0);
+
     byId('distribution-note').textContent = 'Sem interessados: divide entre todos · Em disputa: divide entre os interessados.'
       + (counters.divergent ? ' Conflitos ocorrem quando duas planilhas trazem valores diferentes para o mesmo imóvel.' : '');
 
@@ -836,7 +905,7 @@ const InheritanceView = (() => {
     renderHeirChart(model, summary);
     renderDeviationChart(model, summary);
     renderStatusChart(summary);
-    renderConditionChart(summary);
+    syncConditionFilterUi(summary, conditionFilter);
   }
 
   function message(text, error = false) {

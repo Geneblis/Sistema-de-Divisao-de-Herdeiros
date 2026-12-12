@@ -142,9 +142,13 @@
             <button data-filter="all" aria-pressed="true" type="button">Todos <b id="all">0</b></button>
             <button class="filter-danger" data-filter="disputed" aria-pressed="false" type="button">Em disputa <b id="disputed">0</b></button>
             <button class="filter-warn" data-filter="unassigned" aria-pressed="false" type="button">Sem interessados <b id="unassigned">0</b></button>
+            <button class="filter-warn" id="filter-unconditioned" data-condition="sem-condicao" aria-pressed="false" type="button">Sem condição <b id="unconditioned">0</b></button>
             <button class="filter-warn" id="filter-divergent" data-filter="divergent" aria-pressed="false" type="button" title="Imóveis com valores ou condições diferentes entre as planilhas importadas" hidden>Conflitos entre planilhas <b id="divergent">0</b></button>
           </div>
-          <button class="quota-trigger" id="quota-alert" type="button">Fora da média <b id="below">0</b></button>
+          <div class="filter-actions">
+            <button class="condition-filter-clear" id="condition-filter-clear" type="button" hidden></button>
+            <button class="quota-trigger" id="quota-alert" type="button">Fora da média <b id="below">0</b></button>
+          </div>
         </div>
 
         <div class="sheet-scroll" id="sheet-scroll" tabindex="0" aria-label="Lista de imóveis. Role horizontalmente em telas menores.">

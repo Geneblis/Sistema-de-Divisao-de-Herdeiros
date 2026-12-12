@@ -16,7 +16,10 @@ function loadModel() {
 
   const context = vm.createContext({
     Workbook: { normalize },
-    PropertyPhotos: [],
+    PropertyPhotos: [
+      'Rua Afrânio Godoy, 559_.jpg',
+      'Rua Cel Cornelio Soares, 195.jpg',
+    ],
   });
   const source = fs.readFileSync('model.js', 'utf8');
   vm.runInContext(`${source}\nglobalThis.__model = InheritanceModel;`, context);
@@ -79,6 +82,7 @@ test('InheritanceModel merges proposals, detects conflicts, classifies off-avera
   assert.equal(summary.counters.disputed, 1);
   assert.equal(summary.counters.unassigned, 1);
   assert.equal(summary.counters.divergent, 1);
+  assert.equal(summary.counters.unconditioned, 0);
   assert.equal(summary.gross, 45000000);
   assert.equal(summary.quota, 9000000);
 
@@ -87,7 +91,14 @@ test('InheritanceModel merges proposals, detects conflicts, classifies off-avera
   assert.equal(summary.offAverageCount, 5);
   assert.equal(summary.statusBreakdown.disputed.count, 1);
   assert.equal(summary.statusBreakdown.unassigned.count, 1);
-  assert.equal(summary.conditionBreakdown.length, 2);
+
+  // conditionBreakdown always ends with fixed Sem condição entry (even when count is 0)
+  assert.equal(summary.conditionBreakdown.length, 3);
+  const fixedEmpty = summary.conditionBreakdown[summary.conditionBreakdown.length - 1];
+  assert.equal(fixedEmpty.key, 'sem-condicao');
+  assert.equal(fixedEmpty.label, 'Sem condição');
+  assert.equal(fixedEmpty.count, 0);
+  assert.equal(fixedEmpty.net, 0);
 
   // Tolerance check: within R$ 0,50 counts as balanced
   assert.equal(InheritanceModel.classifyBalance(0), 'balanced');
@@ -96,21 +107,29 @@ test('InheritanceModel merges proposals, detects conflicts, classifies off-avera
   assert.equal(InheritanceModel.classifyBalance(51), 'above');
   assert.equal(InheritanceModel.classifyBalance(-51), 'below');
 
+  // Clearing a property's condition increments unconditioned count and updates fixed Sem condição row
+  InheritanceModel.assign(merged, 'k2', '', 'condition');
+  const withMissingCond = InheritanceModel.calculate(merged);
+  assert.equal(withMissingCond.counters.unconditioned, 1);
+  const missingEntry = withMissingCond.conditionBreakdown[withMissingCond.conditionBreakdown.length - 1];
+  assert.equal(missingEntry.key, 'sem-condicao');
+  assert.equal(missingEntry.count, 1);
+  assert.equal(missingEntry.net, 30000000);
+
   // Resolving valuation divergence clears the warning
   InheritanceModel.assign(merged, 'k1', 210000, 'values', 1);
   assert.deepEqual(Array.from(merged.rows[0].divergent), []);
   const updated = InheritanceModel.calculate(merged);
   assert.equal(updated.counters.divergent, 0);
 
-  // Sample properties and unlisted addresses resolve to valid local building photographs
+  // Real catalog photos resolve to imagens/<encoded>, unknown addresses return empty string (no fake images)
   assert.equal(
-    InheritanceModel.photoFor('Av. Conselheiro Rosa e Silva, 412', 0),
-    'src/assets/images/imovel_rosa_silva_1796995179885.jpg'
+    InheritanceModel.photoFor('Rua Afrânio Godoy, 559'),
+    'imagens/Rua%20Afr%C3%A2nio%20Godoy%2C%20559_.jpg'
   );
   assert.equal(
-    InheritanceModel.photoFor('Rua das Laranjeiras, 188', 1),
-    'src/assets/images/imovel_laranjeiras_1796995180744.jpg'
+    InheritanceModel.photoFor('Rua Cel. Cornélio Soares, 195'),
+    'imagens/Rua%20Cel%20Cornelio%20Soares%2C%20195.jpg'
   );
-  assert.match(InheritanceModel.photoFor('Rua Desconhecida, 999', 2), /^src\/assets\/images\/imovel_.*\.jpg$/);
-  assert.match(InheritanceModel.fallbackPhoto(7), /^src\/assets\/images\/imovel_.*\.jpg$/);
+  assert.equal(InheritanceModel.photoFor('Rua Desconhecida, 999'), '');
 });

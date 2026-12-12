@@ -32,6 +32,16 @@ app.use('/fonts/fraunces', express.static(path.join(ROOT, 'node_modules/@fontsou
 app.use('/fonts/plus-jakarta-sans', express.static(path.join(ROOT, 'node_modules/@fontsource/plus-jakarta-sans'), fontStaticOptions));
 app.use('/fonts/ibm-plex-mono', express.static(path.join(ROOT, 'node_modules/@fontsource/ibm-plex-mono'), fontStaticOptions));
 
+const KNOWN_IMAGE_OR_SCRIPT_EXTS = new Set(['.js', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.svg']);
+app.use('/imagens', express.static(path.join(ROOT, 'imagens'), {
+  setHeaders(res, filePath) {
+    const ext = path.extname(filePath).toLowerCase();
+    if (!KNOWN_IMAGE_OR_SCRIPT_EXTS.has(ext)) {
+      res.setHeader('Content-Type', 'image/jpeg');
+    }
+  },
+}));
+
 app.use(express.static(ROOT, {
   dotfiles: 'ignore',
   index: 'index.html',

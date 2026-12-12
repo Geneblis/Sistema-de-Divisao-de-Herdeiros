@@ -4,7 +4,7 @@
   const view = InheritanceView;
   const {byId} = view;
   const model = InheritanceModel;
-  const state = {files:[], template:null, data:null, summary:null, filter:'all', query:'', busy:false};
+  const state = {files:[], template:null, data:null, summary:null, filter:'all', conditionFilter:'', query:'', busy:false};
 
   function syncImport() {
     byId('files').disabled = state.busy;
@@ -14,7 +14,7 @@
   }
 
   function refresh(changedKey) {
-    view.refresh(state.data,state.summary,state.filter,state.query,changedKey);
+    view.refresh(state.data,state.summary,state.filter,state.query,changedKey,state.conditionFilter);
   }
 
   function edit(key,field,value,index) {
@@ -115,20 +115,20 @@
 
   function buildSampleFiles() {
     const baseRows = [
-      {wish: 'Ana Clara', owner: 'Ana Clara', address: 'Av. Conselheiro Rosa e Silva, 412', v: [420000, 445000, 430000], condition: 'Bom'},
-      {wish: 'Ana Clara', owner: 'Bruno', address: 'Rua das Laranjeiras, 188', v: [310000, 325000, 315000], condition: 'Excelente'},
-      {wish: 'Carla', owner: 'Carla', address: 'Rua Padre Carapuceiro, 320', v: [510000, 495000, 505000], condition: 'Bom'},
-      {wish: 'VAZIO', owner: '', address: 'Rua Barão de Itamaracá, 95', v: [185000, 195000, 190000], condition: 'Regular'},
-      {wish: 'Diego', owner: 'Diego', address: 'Rua do Espinheiro, 640', v: [360000, 375000, 368000], condition: 'Bom'},
-      {wish: 'Eduardo', owner: 'Eduardo', address: 'Travessa Marquês do Paraná, 54', v: [275000, 265000, 270000], condition: 'Ruim'}
+      {wish: 'Ana Clara', owner: 'Ana Clara', address: 'Rua Afrânio Godoy, 559', v: [420000, 445000, 430000], condition: 'Bom'},
+      {wish: 'Ana Clara', owner: 'Bruno', address: 'Rua Cel. Cornélio Soares, 195', v: [310000, 325000, 315000], condition: 'Excelente'},
+      {wish: 'Carla', owner: 'Carla', address: 'Rua Enock Inácio de Oliveira, 482', v: [510000, 495000, 505000], condition: 'Bom'},
+      {wish: 'VAZIO', owner: '', address: 'Rua Joaquim Conrado de Lorena e Sá, 151', v: [185000, 195000, 190000], condition: 'Regular'},
+      {wish: 'Diego', owner: 'Diego', address: 'Rua José Alves da Silveira, 748', v: [360000, 375000, 368000], condition: 'Bom'},
+      {wish: 'Eduardo', owner: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Ruim'}
     ];
     const secondRows = [
-      {wish: 'Bruno', owner: 'Ana Clara', address: 'Av. Conselheiro Rosa e Silva, 412', v: [420000, 445000, 430000], condition: 'Bom'},
-      {wish: 'Bruno', owner: 'Bruno', address: 'Rua das Laranjeiras, 188', v: [310000, 340000, 315000], condition: 'Excelente'},
-      {wish: 'Carla', owner: 'Carla', address: 'Rua Padre Carapuceiro, 320', v: [510000, 495000, 505000], condition: 'Bom'},
-      {wish: 'VAZIO', owner: '', address: 'Rua Barão de Itamaracá, 95', v: [185000, 195000, 190000], condition: 'Regular'},
-      {wish: 'Diego', owner: 'Diego', address: 'Rua do Espinheiro, 640', v: [360000, 375000, 368000], condition: 'Bom'},
-      {wish: 'Eduardo', owner: 'Eduardo', address: 'Travessa Marquês do Paraná, 54', v: [275000, 265000, 270000], condition: 'Regular'}
+      {wish: 'Bruno', owner: 'Ana Clara', address: 'Rua Afrânio Godoy, 559', v: [420000, 445000, 430000], condition: 'Bom'},
+      {wish: 'Bruno', owner: 'Bruno', address: 'Rua Cel. Cornélio Soares, 195', v: [310000, 340000, 315000], condition: 'Excelente'},
+      {wish: 'Carla', owner: 'Carla', address: 'Rua Enock Inácio de Oliveira, 482', v: [510000, 495000, 505000], condition: 'Bom'},
+      {wish: 'VAZIO', owner: '', address: 'Rua Joaquim Conrado de Lorena e Sá, 151', v: [185000, 195000, 190000], condition: 'Regular'},
+      {wish: 'Diego', owner: 'Diego', address: 'Rua José Alves da Silveira, 748', v: [360000, 375000, 368000], condition: 'Bom'},
+      {wish: 'Eduardo', owner: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Regular'}
     ];
     return [
       makeSampleWorkbookFile('HERDEIROS-proposta-Ana.xlsx', baseRows),
@@ -136,12 +136,31 @@
     ];
   }
 
+  function syncFilterButtons() {
+    for (const option of byId('filters').querySelectorAll('[data-filter]')) {
+      const pressed = option.dataset.filter === 'all'
+        ? state.filter === 'all' && !state.conditionFilter
+        : option.dataset.filter === state.filter;
+      option.setAttribute('aria-pressed', String(pressed));
+    }
+    const uncondBtn = byId('filter-unconditioned');
+    if (uncondBtn) uncondBtn.setAttribute('aria-pressed', String(state.conditionFilter === 'sem-condicao'));
+  }
+
   function applyFilter(nextFilter) {
     state.filter = nextFilter;
-    for (const option of byId('filters').querySelectorAll('[data-filter]')) {
-      option.setAttribute('aria-pressed',String(option.dataset.filter === nextFilter));
+    if (nextFilter === 'all') state.conditionFilter = '';
+    syncFilterButtons();
+    view.filterRows(state.filter, state.query, state.conditionFilter);
+  }
+
+  function applyConditionFilter(nextCondition, scrollToInventory = false) {
+    state.conditionFilter = state.conditionFilter === nextCondition ? '' : nextCondition;
+    syncFilterButtons();
+    view.filterRows(state.filter, state.query, state.conditionFilter);
+    if (scrollToInventory && state.conditionFilter) {
+      document.querySelector('.inventory-section')?.scrollIntoView({behavior:'smooth', block:'nearest'});
     }
-    view.filterRows(state.filter,state.query);
   }
 
   async function runImport(label) {
@@ -162,13 +181,12 @@
       state.template = books[0];
       state.summary = model.calculate(result);
       state.filter = 'all';
+      state.conditionFilter = '';
       state.query = '';
       byId('search').value = '';
-      for (const button of byId('filters').querySelectorAll('[data-filter]')) {
-        button.setAttribute('aria-pressed',String(button.dataset.filter === 'all'));
-      }
+      syncFilterButtons();
       document.body.classList.add('has-inventory');
-      view.render(result,() => state.summary,edit,applyFilter);
+      view.render(result,() => state.summary,edit,applyFilter,applyConditionFilter);
       refresh();
       view.message(label || (state.files.length + ' arquivo(s) importado(s).'));
     } catch (error) {
@@ -210,14 +228,25 @@
   });
 
   byId('filters').addEventListener('click',event => {
+    const condBtn = event.target.closest('button[data-condition]');
+    if (condBtn) {
+      applyConditionFilter(condBtn.dataset.condition);
+      return;
+    }
     const button = event.target.closest('button[data-filter]');
     if (!button) return;
     applyFilter(button.dataset.filter);
   });
 
+  byId('condition-filter-clear')?.addEventListener('click', () => {
+    state.conditionFilter = '';
+    syncFilterButtons();
+    view.filterRows(state.filter, state.query, state.conditionFilter);
+  });
+
   byId('search').addEventListener('input',event => {
     state.query = Workbook.normalize(event.target.value);
-    view.filterRows(state.filter,state.query);
+    view.filterRows(state.filter,state.query,state.conditionFilter);
   });
 
   byId('quota-alert').addEventListener('click',() => {

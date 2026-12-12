@@ -38,19 +38,25 @@ function classifyBalance(balance, tolerance = 50) {
   return 'balanced';
 }
 
+function conditionKey(value) {
+  const normalized = Workbook.normalize(value || '');
+  return normalized || 'sem-condicao';
+}
+
 function calculate(model) {
   let gross = 0;
   let net = 0;
   const totals = model.heirs.map(() => 0);
   const counts = model.heirs.map(() => 0);
   const properties = new Map();
-  const counters = {all:model.rows.length, disputed:0, unassigned:0, divergent:0};
+  const counters = {all:model.rows.length, disputed:0, unassigned:0, divergent:0, unconditioned:0};
   const statusBreakdown = {
     single: {count:0, net:0},
     disputed: {count:0, net:0},
     unassigned: {count:0, net:0}
   };
   const conditionMap = new Map();
+  const unconditionedEntry = {label:'Sem condição', key:'sem-condicao', count:0, net:0};
   for (const property of model.rows) {
     const values = property.values.filter(Number.isFinite);
     const grossValue = values.length ? values.reduce((a,b) => a + b,0) * 100 / values.length : null;
@@ -61,12 +67,18 @@ function calculate(model) {
     if (property.divergent.length) counters.divergent++;
     statusBreakdown[status].count++;
     statusBreakdown[status].net += liquid ?? 0;
-    const condLabel = property.condition || 'Sem condição';
-    const condKey = Workbook.normalize(property.condition || 'sem-condicao') || 'sem-condicao';
-    const condEntry = conditionMap.get(condKey) ?? {label:condLabel, key:condKey, count:0, net:0};
-    condEntry.count++;
-    condEntry.net += liquid ?? 0;
-    conditionMap.set(condKey, condEntry);
+    const condKey = conditionKey(property.condition);
+    if (condKey === 'sem-condicao') {
+      counters.unconditioned++;
+      unconditionedEntry.count++;
+      unconditionedEntry.net += liquid ?? 0;
+    } else {
+      const condLabel = property.condition.trim();
+      const condEntry = conditionMap.get(condKey) ?? {label:condLabel, key:condKey, count:0, net:0};
+      condEntry.count++;
+      condEntry.net += liquid ?? 0;
+      conditionMap.set(condKey, condEntry);
+    }
     const statusLabel = !count ? 'Sem destino' : count > 1 ? 'Em disputa' : 'Um interessado';
     const recipients = count ? model.heirs.filter(name => property.interests.includes(name)) : model.heirs;
     const portion = Math.floor((liquid ?? 0) / recipients.length);
@@ -87,9 +99,13 @@ function calculate(model) {
   const balances = totals.map(total => total - quota);
   const balanceStates = balances.map(balance => classifyBalance(balance));
   const offAverageCount = balanceStates.filter(state => state !== 'balanced').length;
-  const conditionBreakdown = [...conditionMap.values()]
+  const filledConditions = [...conditionMap.values()]
     .sort((a,b) => b.net - a.net || b.count - a.count)
     .map(item => ({...item, share: net > 0 ? item.net / net : 0}));
+  const conditionBreakdown = [
+    ...filledConditions,
+    {...unconditionedEntry, share: net > 0 ? unconditionedEntry.net / net : 0}
+  ];
   return {
     gross, net, quota, grossQuota, totals, counts, counters, balances,
     balanceStates, offAverageCount, statusBreakdown, conditionBreakdown, properties
@@ -114,34 +130,9 @@ function photoKey(value) {
 const catalog = new Map(names.map(name => [photoKey(name), name]));
 if (catalog.size !== names.length) throw Error('O catálogo contém duas fotos com o mesmo endereço.');
 
-const FALLBACK_PHOTOS = [
-  'src/assets/images/imovel_rosa_silva_1796995179885.jpg',
-  'src/assets/images/imovel_laranjeiras_1796995180744.jpg',
-  'src/assets/images/imovel_carapuceiro_1796995179597.jpg',
-  'src/assets/images/imovel_itamaraca_1796995180284.jpg',
-  'src/assets/images/imovel_espinheiro_1796995185199.jpg',
-  'src/assets/images/imovel_marques_parana_1796995183530.jpg'
-];
-
-const SAMPLE_PHOTOS = new Map([
-  [photoKey('Av. Conselheiro Rosa e Silva, 412'), FALLBACK_PHOTOS[0]],
-  [photoKey('Rua das Laranjeiras, 188'), FALLBACK_PHOTOS[1]],
-  [photoKey('Rua Padre Carapuceiro, 320'), FALLBACK_PHOTOS[2]],
-  [photoKey('Rua Barão de Itamaracá, 95'), FALLBACK_PHOTOS[3]],
-  [photoKey('Rua do Espinheiro, 640'), FALLBACK_PHOTOS[4]],
-  [photoKey('Travessa Marquês do Paraná, 54'), FALLBACK_PHOTOS[5]]
-]);
-
-function fallbackPhoto(index = 0) {
-  const safeIndex = Math.abs(Math.trunc(Number(index) || 0)) % FALLBACK_PHOTOS.length;
-  return FALLBACK_PHOTOS[safeIndex];
-}
-
-function photoFor(address, rowIndex = 0) {
-  const key = photoKey(address);
-  if (SAMPLE_PHOTOS.has(key)) return SAMPLE_PHOTOS.get(key);
-  const name = catalog.get(key);
-  return name ? 'imagens/' + encodeURIComponent(name) : fallbackPhoto(rowIndex);
+function photoFor(address) {
+  const name = catalog.get(photoKey(address));
+  return name ? 'imagens/' + encodeURIComponent(name) : '';
 }
 
 function assign(model, key, value, field, index) {
@@ -157,5 +148,5 @@ function assign(model, key, value, field, index) {
   property.divergent = property.divergent.filter(item => item !== label);
 }
 
-return {makeModel, calculate, classifyBalance, photoFor, fallbackPhoto, assign};
+return {makeModel, calculate, classifyBalance, conditionKey, photoFor, assign};
 })();
