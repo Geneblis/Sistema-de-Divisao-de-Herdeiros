@@ -206,9 +206,10 @@ const InheritanceView = (() => {
     trigger.replaceChildren(content, caret);
   }
 
-  function showDetails(title, content) {
+  function showDetails(title, content, wide = false) {
     hideTip();
     closeMenu();
+    detailDialog.classList.toggle('wide-dialog', wide);
     byId('detail-title').textContent = title;
     byId('detail-body').replaceChildren(...content);
     detailDialog.showModal();
@@ -239,7 +240,11 @@ const InheritanceView = (() => {
   for (const dialog of [photoDialog,detailDialog]) {
     dialog.querySelector('[data-close]').addEventListener('click',() => dialog.close());
   }
-  detailDialog.addEventListener('close',() => {activeKey = undefined;renderCurrentDetails = undefined;});
+  detailDialog.addEventListener('close',() => {
+    detailDialog.classList.remove('wide-dialog');
+    activeKey = undefined;
+    renderCurrentDetails = undefined;
+  });
 
   document.addEventListener('keydown',event => {
     if (event.key === 'Escape') hideTip();
@@ -345,6 +350,36 @@ const InheritanceView = (() => {
     return select;
   }
 
+  function openExtraDataOverview() {
+    if (!activeModel) return;
+    const cols = activeModel.extraColumns || [];
+    const intro = make('p', activeModel.rows.length + ' imóveis consolidados de ' + (activeModel.sources?.length || 1) + ' aba(s) importada(s).', 'detail-subtitle');
+    const wrap = make('div', null, 'extra-table-wrap');
+    const table = make('table', null, 'extra-data-table');
+    const thead = make('thead');
+    const hrow = make('tr');
+    for (const label of ['Imóvel', 'Origem', ...cols]) {
+      const th = node('th', label, null, hrow);
+      th.scope = 'col';
+    }
+    thead.append(hrow);
+    const body = make('tbody');
+    for (const property of activeModel.rows) {
+      const tr = make('tr');
+      node('td', property.address, 'extra-cell-addr', tr);
+      node('td', (property.sources || []).join(', ') || '—', 'extra-cell-src', tr);
+      for (const col of cols) {
+        node('td', property.extraFields?.[col] || '—', null, tr);
+      }
+      body.append(tr);
+    }
+    table.append(thead, body);
+    wrap.append(table);
+    showDetails('Todos os dados extraídos das planilhas', [intro, wrap], true);
+  }
+
+  byId('extra-data-btn')?.addEventListener('click', openExtraDataOverview);
+
   function rowDetail(property, calculation, edit) {
     const grid = make('div',null,'detail-grid');
     const occupancy = node('label','Ocupação do imóvel',null,grid);
@@ -352,18 +387,37 @@ const InheritanceView = (() => {
     const depreciation = node('label','Depreciação (%)',null,grid);
     depreciation.append(numberField(property.depreciation,'Depreciação (%)',100,value => edit('depreciation',value)));
     const valueBox = make('div',null,'detail-values');
+    const sections = [grid, valueBox];
+
+    const extraEntries = Object.entries(property.extraFields || {});
+    if (extraEntries.length || (property.sources && property.sources.length)) {
+      const extraBox = make('div', null, 'detail-values detail-extras');
+      node('h3', 'Dados extraídos da planilha', 'detail-section-title', extraBox);
+      if (property.sources?.length) {
+        extraBox.append(detailLine('Origem', property.sources.join(', ')));
+      }
+      for (const [label, value] of extraEntries) {
+        extraBox.append(detailLine(label, value));
+      }
+      sections.push(extraBox);
+    }
+
     const details = make('details');
-    details.append(make('summary','Ver propostas importadas'));
+    details.append(make('summary','Ver propostas importadas (' + property.proposals.length + ')'));
     for (const item of property.proposals) {
+      const extraText = Object.entries(item.extraFields || {}).map(([k, v]) => k + ': ' + v).join(' · ');
       const text = item.previousNotes || [
         item.interests.join(', ') || 'Sem interessados',
         item.condition || 'Sem condição',
         item.depreciation == null ? 'Sem depreciação' : item.depreciation + '%',
-        item.values.map(value => value == null ? '—' : money(value * 100)).join(' / ')
-      ].join(' · ');
+        item.values.map(value => value == null ? '—' : money(value * 100)).join(' / '),
+        extraText
+      ].filter(Boolean).join(' · ');
       const paragraph = node('p',null,null,details);
       paragraph.append(make('strong',item.source + ' · '),document.createTextNode(text));
     }
+    sections.push(details);
+
     renderCurrentDetails = () => {
       const current = calculation();
       valueBox.replaceChildren(
@@ -375,7 +429,7 @@ const InheritanceView = (() => {
     };
     activeKey = property.key;
     renderCurrentDetails();
-    showDetails(property.address,[grid,valueBox,details]);
+    showDetails(property.address, sections);
   }
 
   function renderHeirChart(model, summary) {
@@ -401,7 +455,7 @@ const InheritanceView = (() => {
 
       const top = node('div', null, 'heir-card-top', card);
       const identity = node('div', null, 'heir-identity', top);
-      node('span', null, 'heir-swatch tone' + index, identity);
+      node('span', null, 'heir-swatch tone' + (index % 5), identity);
       node('span', name, 'heir-name', identity);
       node('span', summary.counts[index] + (summary.counts[index] === 1 ? ' bem' : ' bens'), 'heir-count mono', top);
 
@@ -709,15 +763,20 @@ const InheritanceView = (() => {
         renderPhotoFallback(photoCell, property);
       }
 
-      // Col 2: Property Address + Unboxed Semantic Status + Missing Condition + Conflicts
+      // Col 2: Property Address + Unboxed Semantic Status + Missing Condition + Extra Fields Indicator + Conflicts
       const addrCell = node('td', null, 'cell-address', row);
       const addressBtn = action(property.address, 'address-button', () => rowDetail(property, current, change), addrCell);
-      addressBtn.setAttribute('aria-label', group(property.address, 'Ver detalhes e depreciação'));
+      addressBtn.setAttribute('aria-label', group(property.address, 'Ver detalhes e dados extraídos'));
       const meta = node('div', null, 'row-meta', addrCell);
       const status = node('span', null, 'row-status', meta);
       const missingCond = node('span', 'Sem condição', 'condition-missing-note', meta);
       missingCond.hidden = true;
       const occNote = node('span', null, 'row-occ', meta);
+      const extraCount = Object.keys(property.extraFields || {}).length;
+      if (extraCount) {
+        const extraTag = action('+' + extraCount + (extraCount === 1 ? ' dado extra' : ' dados extras'), 'row-extra-btn', () => rowDetail(property, current, change), meta);
+        extraTag.setAttribute('aria-label', group(property.address, 'Ver ' + extraCount + ' dados extras'));
+      }
       const divergent = node('span', null, 'divergent-note', meta);
 
       // Col 3: Desejo Dropdown Selector (exact dropdown behavior like the document)
@@ -733,8 +792,9 @@ const InheritanceView = (() => {
       const heirCell = node('td', null, 'cell-heir', row);
       if (property.incumbent) {
         const ownerIndex = model.heirs.findIndex(name => Workbook.normalize(property.incumbent).includes(Workbook.normalize(name)));
-        const ownerWrap = node('span', null, 'owner-badge' + (ownerIndex !== -1 ? ' tone' + ownerIndex : ''), heirCell);
-        if (ownerIndex !== -1) node('span', null, 'heir-swatch tone' + ownerIndex, ownerWrap);
+        const tone = ownerIndex !== -1 ? ' tone' + (ownerIndex % 5) : '';
+        const ownerWrap = node('span', null, 'owner-badge' + tone, heirCell);
+        if (ownerIndex !== -1) node('span', null, 'heir-swatch' + tone, ownerWrap);
         node('span', property.incumbent, 'owner-text', ownerWrap);
       } else {
         node('span', '—', 'cell-empty', heirCell);
@@ -764,7 +824,9 @@ const InheritanceView = (() => {
       const condition = selectField(model.conditions, property.condition, group(property.address, 'Condição do imóvel'), value => change('condition', value), true);
       condCell.append(condition);
 
-      const search = Workbook.normalize(property.address + ' ' + property.incumbent + ' ' + property.condition);
+      const extraSearch = Object.entries(property.extraFields || {}).map(([k, v]) => k + ' ' + v).join(' ');
+      const sourceSearch = (property.sources || []).join(' ');
+      const search = Workbook.normalize(property.address + ' ' + property.incumbent + ' ' + property.condition + ' ' + extraSearch + ' ' + sourceSearch);
       views.set(property.key, {
         row, wishTrigger, status, missingCond, occNote, divergent, average, netNote, condition, property, search
       });
@@ -772,6 +834,12 @@ const InheritanceView = (() => {
     }
 
     tbody.replaceChildren(fragment);
+    const extraBtn = byId('extra-data-btn');
+    if (extraBtn) {
+      const colCount = model.extraColumns?.length || 0;
+      extraBtn.hidden = !colCount;
+      extraBtn.textContent = 'Dados extras (' + colCount + ')';
+    }
     byId('results').hidden = false;
     byId('export').hidden = false;
     byId('print').hidden = false;
@@ -866,7 +934,9 @@ const InheritanceView = (() => {
       view.row.dataset.missingCondition = String(isMissingCond);
       view.missingCond.hidden = !isMissingCond;
       view.condition.className = 'field condition-select ' + (isMissingCond ? 'condition-empty' : 'condition-' + condKey);
-      view.search = Workbook.normalize(property.address + ' ' + property.incumbent + ' ' + property.condition);
+      const extraSearch = Object.entries(property.extraFields || {}).map(([k, v]) => k + ' ' + v).join(' ');
+      const sourceSearch = (property.sources || []).join(' ');
+      view.search = Workbook.normalize(property.address + ' ' + property.incumbent + ' ' + property.condition + ' ' + extraSearch + ' ' + sourceSearch);
     };
 
     if (changedKey) {
@@ -915,9 +985,30 @@ const InheritanceView = (() => {
     paragraph.classList.toggle('error', error);
   }
 
-  function chosen(files) {
-    byId('file-count').textContent = files.length ? files.length + ' arquivo(s) selecionado(s)' : 'Nenhum arquivo selecionado · ou arraste aqui';
-    byId('file-list').replaceChildren(...files.map(file => make('li', file.name)));
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1).replace('.', ',') + ' MB';
+  }
+
+  function chosen(files, onRemove) {
+    byId('file-count').textContent = files.length
+      ? files.length + (files.length === 1 ? ' arquivo selecionado · adicione mais se quiser' : ' arquivos selecionados · adicione mais se quiser')
+      : 'Nenhum arquivo selecionado · ou arraste aqui';
+    const items = files.map((file, index) => {
+      const li = make('li', null, 'file-list-item');
+      node('span', file.name, 'file-item-name', li);
+      const sizeText = formatBytes(file.size);
+      if (sizeText) node('span', sizeText, 'file-item-size', li);
+      if (onRemove) {
+        const removeBtn = action('×', 'file-remove-btn', () => onRemove(index), li);
+        removeBtn.setAttribute('aria-label', 'Remover ' + file.name);
+        removeBtn.title = 'Remover ' + file.name;
+      }
+      return li;
+    });
+    byId('file-list').replaceChildren(...items);
     byId('file-list').hidden = !files.length;
   }
 

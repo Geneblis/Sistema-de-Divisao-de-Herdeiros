@@ -46,7 +46,10 @@
           <span id="file-count" class="file-meta">Nenhum arquivo selecionado · ou arraste aqui</span>
         </div>
         <div class="import-actions">
-          <button class="btn-text" id="demo" type="button">Carregar exemplo</button>
+          <div class="import-actions-left">
+            <button class="btn-text" id="demo" type="button">Carregar exemplo</button>
+            <button class="btn-text" id="clear-files" type="button" hidden>Limpar lista</button>
+          </div>
           <button class="primary" id="import" type="button" disabled>Importar selecionadas</button>
         </div>
       </div>
@@ -131,10 +134,13 @@
             <h2 id="inventory-title">Inventário de imóveis</h2>
             <p class="section-hint">Use <strong>Desejo</strong> para escolher interessados na lista. Clique na foto para ampliar ou no endereço para ver detalhes.</p>
           </div>
-          <label class="search" for="search">
-            <span class="sr-only">Buscar imóvel</span>
-            <input type="search" id="search" placeholder="Buscar endereço ou herdeiro">
-          </label>
+          <div class="inventory-controls">
+            <button class="btn-secondary" id="extra-data-btn" type="button" hidden>Dados extras</button>
+            <label class="search" for="search">
+              <span class="sr-only">Buscar imóvel</span>
+              <input type="search" id="search" placeholder="Buscar endereço, herdeiro ou dado extra">
+            </label>
+          </div>
         </div>
 
         <div id="filters" class="filters-bar" aria-label="Filtrar imóveis">

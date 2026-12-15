@@ -35,7 +35,7 @@ const PropertyPhotos = Object.freeze([
   "Rua Travessa Domingos Rodrigues, 200.jpg",
   "Rua Travessa Domingos Rodrigues, 248_.jpg",
   "Rua Travessa Domingos Rodrigues, 254_.jpg",
-  "Travessa Francisco Gomes, n.75",
-  "Travessa José de Olavo Andrade n. 495_",
-  "Travessa Sebastião a Inácio, n.39"
+  "Travessa Francisco Gomes, n.75.png",
+  "Travessa José de Olavo Andrade n. 495.png",
+  "Travessa Sebastião a Inácio, n.39.png"
 ]);

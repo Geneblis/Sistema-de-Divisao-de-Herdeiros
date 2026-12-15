@@ -14,20 +14,18 @@ function loadModel() {
       .replace(/\s+/g, ' ')
       .toLowerCase();
 
+  const catalogSource = fs.readFileSync('imagens/catalogo.js', 'utf8');
   const context = vm.createContext({
     Workbook: { normalize },
-    PropertyPhotos: [
-      'Rua Afrânio Godoy, 559_.jpg',
-      'Rua Cel Cornelio Soares, 195.jpg',
-    ],
   });
+  vm.runInContext(`${catalogSource}\nglobalThis.PropertyPhotos = PropertyPhotos;`, context);
   const source = fs.readFileSync('model.js', 'utf8');
   vm.runInContext(`${source}\nglobalThis.__model = InheritanceModel;`, context);
-  return context.__model;
+  return { InheritanceModel: context.__model, PropertyPhotos: context.PropertyPhotos };
 }
 
 test('InheritanceModel merges proposals, detects conflicts, classifies off-average heirs, and builds chart breakdowns', () => {
-  const InheritanceModel = loadModel();
+  const { InheritanceModel, PropertyPhotos } = loadModel();
   const heirs = ['Ana', 'Bruno', 'Carla', 'Diego', 'Elena'];
   const labels = ['Av 1', 'Av 2', 'Av 3'];
   const conditions = ['Excelente', 'Bom', 'Regular', 'Ruim', 'Crítico'];
@@ -123,13 +121,132 @@ test('InheritanceModel merges proposals, detects conflicts, classifies off-avera
   assert.equal(updated.counters.divergent, 0);
 
   // Real catalog photos resolve to imagens/<encoded>, unknown addresses return empty string (no fake images)
+  assert.equal(PropertyPhotos.length, 37);
+  for (const name of PropertyPhotos) {
+    assert.equal(fs.existsSync(`imagens/${name}`), true, `Missing image file: imagens/${name}`);
+  }
   assert.equal(
     InheritanceModel.photoFor('Rua Afrânio Godoy, 559'),
     'imagens/Rua%20Afr%C3%A2nio%20Godoy%2C%20559_.jpg'
   );
   assert.equal(
     InheritanceModel.photoFor('Rua Cel. Cornélio Soares, 195'),
-    'imagens/Rua%20Cel%20Cornelio%20Soares%2C%20195.jpg'
+    'imagens/Rua%20Cel%20Cornelio%20Soares%2C%20195_.jpg'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Travessa Francisco Gomes, n. 75'),
+    'imagens/Travessa%20Francisco%20Gomes%2C%20n.75.png'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Travessa José de Olavo Andrade, 495'),
+    'imagens/Travessa%20Jos%C3%A9%20de%20Olavo%20Andrade%20n.%20495.png'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Travessa Sebastião Inácio, 39'),
+    'imagens/Travessa%20Sebasti%C3%A3o%20a%20In%C3%A1cio%2C%20n.39.png'
   );
   assert.equal(InheritanceModel.photoFor('Rua Desconhecida, 999'), '');
+});
+
+test('InheritanceModel unions heterogeneous multi-file batches, aligns reordered labels, and consolidates all extraFields', () => {
+  const { InheritanceModel } = loadModel();
+
+  const makeRow = (key, row, address, incumbent, interests, values, condition, extraFields = {}) => ({
+    key,
+    row,
+    address,
+    incumbent,
+    interests,
+    values,
+    condition,
+    depreciation: null,
+    occupancy: incumbent ? 'Ocupado' : 'A confirmar',
+    previousWarnings: [],
+    previousNotes: '',
+    extraFields,
+  });
+
+  // File 1: 2 properties, heirs Ana & Bruno, standard label order, extra columns Área & Matrícula
+  const book1 = {
+    sheets: [{
+      source: 'Lote-Centro.xlsx',
+      heirs: ['Ana', 'Bruno'],
+      labels: ['Imobiliária A', 'Imobiliária B', 'Laudo'],
+      conditions: ['Excelente', 'Bom', 'Regular'],
+      extraHeaders: ['Área (m²)', 'Matrícula'],
+      rows: new Map([
+        ['k1', makeRow('k1', 6, 'Rua Afrânio Godoy, 559', 'Ana', ['Ana'], [400000, null, 420000], 'Bom', {'Área (m²)': '120', Matrícula: '1001'})],
+        ['k2', makeRow('k2', 7, 'Rua Cel. Cornélio Soares, 195', '', [], [300000, 320000, null], '', {'Área (m²)': '95'})],
+      ]),
+    }],
+  };
+
+  // File 2: Overlapping address with blank incumbent + brand-new property + extra heir Carla + swapped label order + new extra column IPTU
+  const book2 = {
+    sheets: [{
+      source: 'Lote-Bairro.xlsx',
+      heirs: ['Bruno', 'Carla'],
+      labels: ['Laudo', 'Imobiliária B', 'Imobiliária A'],
+      conditions: ['Bom', 'Ruim'],
+      extraHeaders: ['IPTU', 'Observações'],
+      rows: new Map([
+        ['k1b', makeRow('k1b', 6, 'Rua Afrânio Godoy, 559', '', ['Carla'], [420000, 410000, null], 'Bom', {IPTU: 'R$ 1.200', Observações: 'Comercial'})],
+        ['k3', makeRow('k3', 7, 'Rua Enock Inácio de Oliveira, 482', 'Carla', ['Carla'], [510000, 500000, 490000], 'Ruim', {IPTU: 'R$ 850', Observações: 'Precisa pintura'})],
+      ]),
+    }],
+  };
+
+  const merged = InheritanceModel.makeModel([book1, book2]);
+
+  // All 3 unique heirs unioned across files
+  assert.deepEqual(Array.from(merged.heirs), ['Ana', 'Bruno', 'Carla']);
+  // All 3 unique properties extracted (2 from book1 + 1 new from book2; Rua Afrânio Godoy 559 merged cleanly!)
+  assert.equal(merged.rows.length, 3);
+  // Sequential non-colliding export rows
+  assert.deepEqual(Array.from(merged.rows.map(r => r.row)), [6, 7, 8]);
+  // All 4 extra columns discovered across both files
+  assert.deepEqual(Array.from(merged.extraColumns), ['Área (m²)', 'Matrícula', 'IPTU', 'Observações']);
+
+  // Merged property 1 combines interests, reordered appraisals, incumbent, and all extraFields from both files
+  const p1 = merged.rows[0];
+  assert.equal(p1.address, 'Rua Afrânio Godoy, 559');
+  assert.equal(p1.incumbent, 'Ana');
+  assert.deepEqual(Array.from(p1.interests), ['Ana', 'Carla']);
+  assert.deepEqual(Array.from(p1.values), [400000, 410000, 420000]);
+  assert.equal(p1.extraFields['Área (m²)'], '120');
+  assert.equal(p1.extraFields['Matrícula'], '1001');
+  assert.equal(p1.extraFields['IPTU'], 'R$ 1.200');
+  assert.equal(p1.extraFields['Observações'], 'Comercial');
+  assert.deepEqual(Array.from(p1.sources), ['Lote-Centro.xlsx', 'Lote-Bairro.xlsx']);
+
+  // New property from File 2 had its values aligned from [Laudo, Imob B, Imob A] -> [Imob A, Imob B, Laudo]
+  const p3 = merged.rows[2];
+  assert.equal(p3.address, 'Rua Enock Inácio de Oliveira, 482');
+  assert.deepEqual(Array.from(p3.values), [490000, 500000, 510000]);
+  assert.equal(p3.extraFields['Observações'], 'Precisa pintura');
+
+  // Verify calculate() handles the 3-heir consolidated model cleanly
+  const summary = InheritanceModel.calculate(merged);
+  assert.equal(summary.counters.all, 3);
+  assert.equal(summary.counters.unconditioned, 1);
+  assert.equal(summary.totals.length, 3);
+});
+
+test('Workbook.parseNumeric parses Brazilian/US currency strings and ignores empty placeholders', () => {
+  const ctx = vm.createContext({
+    TextDecoder,
+    TextEncoder,
+    Uint32Array,
+  });
+  vm.runInContext(`${fs.readFileSync('workbook.js', 'utf8')}\nglobalThis.__wb = Workbook;`, ctx);
+  const { parseNumeric } = ctx.__wb;
+  assert.equal(parseNumeric('R$ 420.000,00'), 420000);
+  assert.equal(parseNumeric('R$ 1.250.345,67'), 1250345.67);
+  assert.equal(parseNumeric('420.000'), 420000);
+  assert.equal(parseNumeric('420,000.50'), 420000.5);
+  assert.equal(parseNumeric('185000,25'), 185000.25);
+  assert.equal(parseNumeric(315000), 315000);
+  assert.equal(parseNumeric('—'), null);
+  assert.equal(parseNumeric('N/A'), null);
+  assert.equal(parseNumeric(''), null);
 });

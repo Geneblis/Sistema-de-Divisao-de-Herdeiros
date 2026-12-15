@@ -3,33 +3,196 @@
 const InheritanceModel = (() => {
 function makeModel(workbooks) {
   const sheets = workbooks.flatMap(book => book.sheets);
-  const base = sheets[0];
-  const team = new Map(base.heirs.map(name => [Workbook.normalize(name),name]));
-  for (const sheet of sheets.slice(1)) {
-    if (sheet.heirs.some(name => !team.has(Workbook.normalize(name)))) throw Error(sheet.source + ' tem uma lista diferente de herdeiros.');
-    if (sheet.labels.some((label, i) => Workbook.normalize(label) !== Workbook.normalize(base.labels[i]))) {
-      throw Error(sheet.source + ' usa uma ordem diferente de avaliadores.');
-    }
-    if (sheet.rows.size !== base.rows.size || [...sheet.rows.keys()].some(key => !base.rows.has(key))) {
-      throw Error(sheet.source + ' tem imóveis diferentes do primeiro arquivo. Confira os endereços e os herdeiros originais.');
+  if (!sheets.length) throw Error('Nenhuma planilha válida foi encontrada.');
+
+  // 1. Union heirs across all sheets while preserving initial order
+  const team = new Map();
+  const heirs = [];
+  const registerHeir = name => {
+    const clean = String(name ?? '').trim();
+    const norm = Workbook.normalize(clean);
+    if (!norm || team.has(norm)) return;
+    team.set(norm, clean);
+    heirs.push(clean);
+  };
+  for (const sheet of sheets) {
+    for (const name of sheet.heirs || []) registerHeir(name);
+    for (const row of sheet.rows.values()) {
+      for (const name of row.interests || []) registerHeir(name);
     }
   }
-  const rows = [...base.rows.values()].sort((a,b) => a.row-b.row).map(property => {
-    const proposals = sheets.map(sheet => ({...sheet.rows.get(property.key), source:sheet.source}));
-    const interests = [...new Set(proposals.flatMap(item => item.interests).map(name => team.get(Workbook.normalize(name))))];
-    const divergent = [...new Set(proposals.flatMap(item => item.previousWarnings))];
-    const choose = (values, label, fallback) => {
-      const distinct = [...new Set(values.filter(value => value != null && value !== ''))];
-      if (distinct.length > 1 && !divergent.includes(label)) divergent.push(label);
-      return distinct.length > 1 ? fallback : distinct[0] ?? fallback;
-    };
-    const values = property.values.map((value, i) => choose(proposals.map(item => item.values[i]), base.labels[i], value));
-    const condition = choose(proposals.map(item => item.condition), 'Condição', property.condition);
-    const depreciation = choose(proposals.map(item => item.depreciation), 'Depreciação', null);
-    const occupancy = choose(proposals.map(item => item.occupancy), 'Ocupação', 'A confirmar');
-    return {...property, interests, values, condition, depreciation, occupancy, proposals, divergent};
+  if (!heirs.length) {
+    for (let i = 1; i <= 5; i++) registerHeir('Herdeiro ' + i);
+  }
+
+  // 2. Determine canonical 3 evaluator labels across all sheets
+  const defaultLabels = ['Avaliação 1', 'Avaliação 2', 'Avaliação 3'];
+  const labels = [0, 1, 2].map(i => {
+    for (const sheet of sheets) {
+      const candidate = String(sheet.labels?.[i] ?? '').trim();
+      if (candidate && Workbook.normalize(candidate) !== Workbook.normalize(defaultLabels[i])) return candidate;
+    }
+    return String(sheets[0].labels?.[i] ?? '').trim() || defaultLabels[i];
   });
-  return {heirs:base.heirs, labels:base.labels, conditions:base.conditions, rows};
+  const baseLabelNorms = labels.map(label => Workbook.normalize(label));
+
+  // Map a sheet's 3 value slots onto the canonical label order (by label match if reordered, else positionally)
+  const alignValues = (sheetLabels, rawValues) => {
+    const values = [null, null, null];
+    const usedTargets = new Set();
+    const sheetNorms = (sheetLabels || []).map(l => Workbook.normalize(l));
+    rawValues.forEach((val, i) => {
+      if (i >= 3) return;
+      const targetIdx = sheetNorms[i] ? baseLabelNorms.indexOf(sheetNorms[i]) : -1;
+      if (targetIdx !== -1 && !usedTargets.has(targetIdx)) {
+        values[targetIdx] = val;
+        usedTargets.add(targetIdx);
+      } else if (!usedTargets.has(i)) {
+        values[i] = val;
+        usedTargets.add(i);
+      }
+    });
+    return values;
+  };
+
+  // 3. Union conditions across all sheets and rows
+  const conditionMap = new Map();
+  const registerCondition = value => {
+    const clean = String(value ?? '').trim();
+    const norm = Workbook.normalize(clean);
+    if (!norm || conditionMap.has(norm)) return;
+    conditionMap.set(norm, clean);
+  };
+  for (const sheet of sheets) {
+    for (const cond of sheet.conditions || []) registerCondition(cond);
+    for (const row of sheet.rows.values()) registerCondition(row.condition);
+  }
+  const conditions = [...conditionMap.values()];
+
+  // 4. Union ALL properties across ALL sheets/workbooks (merging matching addresses cleanly)
+  const grouped = new Map();
+  const byAddress = new Map();
+  const extraColumnMap = new Map();
+  const registerExtraColumn = label => {
+    const clean = String(label ?? '').trim();
+    const norm = Workbook.normalize(clean);
+    if (!norm || extraColumnMap.has(norm)) return extraColumnMap.get(norm) || clean;
+    extraColumnMap.set(norm, clean);
+    return clean;
+  };
+
+  for (const sheet of sheets) {
+    for (const header of sheet.extraHeaders || []) registerExtraColumn(header);
+    const orderedRows = [...sheet.rows.values()].sort((a, b) => a.row - b.row);
+    for (const property of orderedRows) {
+      const addrNorm = Workbook.normalize(property.address);
+      const incNorm = Workbook.normalize(property.incumbent);
+      let groupKey = property.key;
+      if (!grouped.has(groupKey)) {
+        const candidates = byAddress.get(addrNorm) || [];
+        // Merge when exact address already exists and either side has blank incumbent (unambiguous match)
+        if (candidates.length === 1) {
+          const existingGroup = grouped.get(candidates[0]);
+          const existingInc = Workbook.normalize(existingGroup.base.incumbent);
+          if (!incNorm || !existingInc) {
+            groupKey = candidates[0];
+          }
+        }
+      }
+      const alignedValues = alignValues(sheet.labels, property.values || [null, null, null]);
+      const normalizedExtras = {};
+      for (const [k, v] of Object.entries(property.extraFields || {})) {
+        if (v == null || v === '') continue;
+        const canonical = registerExtraColumn(k);
+        normalizedExtras[canonical] = String(v);
+      }
+      const proposal = {
+        ...property,
+        values: alignedValues,
+        extraFields: normalizedExtras,
+        source: sheet.source
+      };
+      if (!grouped.has(groupKey)) {
+        grouped.set(groupKey, {base: proposal, proposals: [proposal]});
+        if (!byAddress.has(addrNorm)) byAddress.set(addrNorm, []);
+        byAddress.get(addrNorm).push(groupKey);
+      } else {
+        const entry = grouped.get(groupKey);
+        if (!entry.base.incumbent && proposal.incumbent) entry.base.incumbent = proposal.incumbent;
+        if (!entry.base.image && proposal.image) entry.base.image = proposal.image;
+        entry.proposals.push(proposal);
+      }
+    }
+  }
+
+  const choose = (values, label, fallback, divergent) => {
+    const distinct = [...new Set(values.filter(value => value != null && value !== ''))];
+    if (distinct.length > 1 && !divergent.includes(label)) divergent.push(label);
+    return distinct.length > 1 ? (fallback ?? distinct[0]) : (distinct[0] ?? fallback);
+  };
+
+  const usedKeys = new Set();
+  const rows = [...grouped.values()].map(({base, proposals}, index) => {
+    const interests = [...new Set(
+      proposals.flatMap(item => item.interests || [])
+        .map(name => team.get(Workbook.normalize(name)))
+        .filter(Boolean)
+    )];
+    const divergent = [...new Set(proposals.flatMap(item => item.previousWarnings || []))];
+    const values = [0, 1, 2].map(i => choose(
+      proposals.map(item => item.values[i]),
+      labels[i],
+      base.values[i] ?? null,
+      divergent
+    ));
+    const condition = choose(proposals.map(item => item.condition), 'Condição', base.condition || '', divergent);
+    const depreciation = choose(proposals.map(item => item.depreciation), 'Depreciação', base.depreciation ?? null, divergent);
+    const occupancyCandidates = proposals.map(item => item.occupancy).filter(v => v && v !== 'A confirmar');
+    const occupancy = choose(
+      occupancyCandidates.length ? occupancyCandidates : proposals.map(item => item.occupancy),
+      'Ocupação',
+      base.incumbent ? 'Ocupado' : 'A confirmar',
+      divergent
+    );
+    const extraFields = {};
+    const extraFieldHistory = {};
+    for (const proposal of proposals) {
+      for (const [fieldLabel, fieldValue] of Object.entries(proposal.extraFields || {})) {
+        if (!extraFieldHistory[fieldLabel]) extraFieldHistory[fieldLabel] = [];
+        extraFieldHistory[fieldLabel].push({source: proposal.source, value: fieldValue});
+        if (!(fieldLabel in extraFields)) {
+          extraFields[fieldLabel] = fieldValue;
+        } else if (Workbook.normalize(extraFields[fieldLabel]) !== Workbook.normalize(fieldValue)) {
+          if (!extraFields[fieldLabel].split(' | ').some(part => Workbook.normalize(part) === Workbook.normalize(fieldValue))) {
+            extraFields[fieldLabel] = extraFields[fieldLabel] + ' | ' + fieldValue;
+          }
+        }
+      }
+    }
+    const sources = [...new Set(proposals.map(item => item.source))];
+    const baseKey = base.key || JSON.stringify([Workbook.normalize(base.address), Workbook.normalize(base.incumbent)]);
+    const key = usedKeys.has(baseKey) ? baseKey + '#' + index : baseKey;
+    usedKeys.add(key);
+    return {
+      ...base,
+      key,
+      row: 6 + index,
+      interests,
+      values,
+      condition,
+      depreciation,
+      occupancy,
+      extraFields,
+      extraFieldHistory,
+      sources,
+      proposals,
+      divergent
+    };
+  });
+
+  const extraColumns = [...extraColumnMap.values()];
+  const sources = sheets.map(sheet => ({source: sheet.source, count: sheet.rows.size}));
+  return {heirs, labels, conditions, extraColumns, sources, rows};
 }
 
 function classifyBalance(balance, tolerance = 50) {
@@ -115,7 +278,7 @@ function calculate(model) {
 const names = typeof PropertyPhotos === 'undefined' ? [] : PropertyPhotos;
 function photoKey(value) {
   return Workbook.normalize(value)
-    .replace(/\.(?:jpeg|jpg)$/i, '')
+    .replace(/\.(?:jpeg|jpg|png|webp)$/i, '')
     .replaceAll('_', ' ')
     .replace(/\bdeputado afranio ribeiro\b/g, 'afranio')
     .replace(/\bjoaquim conrado (?:de )?lorena e sa\b/g, 'joaquim conrado')

@@ -11,6 +11,11 @@
     byId('import').disabled = state.busy || !state.files.length;
     const demo = byId('demo');
     if (demo) demo.disabled = state.busy;
+    const clear = byId('clear-files');
+    if (clear) {
+      clear.hidden = !state.files.length;
+      clear.disabled = state.busy;
+    }
   }
 
   function refresh(changedKey) {
@@ -23,11 +28,34 @@
     refresh(key);
   }
 
-  function selectFiles(files,append = false) {
-    const source = append ? [...state.files,...files] : Array.from(files);
-    state.files = Array.from(new Map(source.map(file => [JSON.stringify([file.name,file.size,file.lastModified]),file])).values());
-    view.chosen(state.files);
+  function removeFile(index) {
+    if (state.busy) return;
+    state.files.splice(index, 1);
+    view.chosen(state.files, removeFile);
     view.message('');
+    syncImport();
+  }
+
+  function clearFiles() {
+    if (state.busy) return;
+    state.files = [];
+    view.chosen(state.files, removeFile);
+    view.message('');
+    syncImport();
+  }
+
+  function selectFiles(files,append = true) {
+    const incoming = Array.from(files || []);
+    const valid = incoming.filter(file => /\.xlsx$/i.test(file.name) || file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    const ignored = incoming.filter(file => !valid.includes(file));
+    const source = append ? [...state.files,...valid] : valid;
+    state.files = Array.from(new Map(source.map(file => [JSON.stringify([file.name,file.size,file.lastModified]),file])).values());
+    view.chosen(state.files, removeFile);
+    if (ignored.length) {
+      view.message('Apenas arquivos .xlsx são aceitos. Ignorado(s): ' + ignored.map(f => f.name).join(', '), true);
+    } else {
+      view.message('');
+    }
     syncImport();
   }
 
@@ -166,19 +194,26 @@
   async function runImport(label) {
     state.busy = true;
     syncImport();
-    view.message('Lendo os arquivos…');
+    view.message('Lendo ' + state.files.length + ' arquivo(s)…');
     try {
       const books = [];
+      const errors = [];
+      let keptTemplate = false;
       for (const file of state.files) {
         try {
-          books.push(await Workbook.read(file, books.length === 0));
+          const book = await Workbook.read(file, !keptTemplate);
+          if (book.book && book.entries) keptTemplate = true;
+          books.push(book);
         } catch (error) {
-          throw Error(file.name + ' · ' + error.message);
+          errors.push(file.name + ' (' + error.message + ')');
         }
+      }
+      if (!books.length) {
+        throw Error(errors.join(' · ') || 'Nenhum arquivo pôde ser lido.');
       }
       const result = model.makeModel(books);
       state.data = result;
-      state.template = books[0];
+      state.template = books.find(book => book.book && book.entries) || books[0];
       state.summary = model.calculate(result);
       state.filter = 'all';
       state.conditionFilter = '';
@@ -188,7 +223,15 @@
       document.body.classList.add('has-inventory');
       view.render(result,() => state.summary,edit,applyFilter,applyConditionFilter);
       refresh();
-      view.message(label || (state.files.length + ' arquivo(s) importado(s).'));
+      const extraCount = result.extraColumns?.length || 0;
+      const summaryParts = [
+        books.length + (books.length === 1 ? ' arquivo importado' : ' arquivos importados'),
+        result.sources.length > books.length ? result.sources.length + ' abas' : null,
+        result.rows.length + (result.rows.length === 1 ? ' imóvel extraído' : ' imóveis extraídos'),
+        extraCount ? extraCount + (extraCount === 1 ? ' coluna extra' : ' colunas extras') : null
+      ].filter(Boolean).join(' · ') + '.';
+      const notice = label || summaryParts;
+      view.message(errors.length ? notice + ' Ignorado(s): ' + errors.join('; ') : notice, errors.length > 0);
     } catch (error) {
       view.message('Não foi possível importar. ' + error.message,true);
     } finally {
@@ -197,7 +240,12 @@
     }
   }
 
-  byId('files').addEventListener('change',event => selectFiles(event.target.files));
+  byId('files').addEventListener('change',event => {
+    if (event.target.files?.length) selectFiles(event.target.files, true);
+    event.target.value = '';
+  });
+
+  byId('clear-files')?.addEventListener('click', () => clearFiles());
 
   const dropzone = byId('file-area');
   let dragDepth = 0;
