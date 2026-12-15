@@ -127,7 +127,7 @@
     const styles = '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>';
     const bodyRows = rows.map((item, i) => {
       const r = 6 + i;
-      return `<row r="${r}">${strCell('B' + r, item.wish)}${strCell('C' + r, item.owner)}${strCell('D' + r, item.address)}${numCell('E' + r, item.v[0])}${numCell('F' + r, item.v[1])}${numCell('G' + r, item.v[2])}${strCell('I' + r, item.condition)}</row>`;
+      return `<row r="${r}">${strCell('B' + r, item.wish)}${strCell('C' + r, '')}${strCell('D' + r, item.address)}${numCell('E' + r, item.v[0])}${numCell('F' + r, item.v[1])}${numCell('G' + r, item.v[2])}${numCell('H' + r, item.avg)}${strCell('I' + r, item.condition)}</row>`;
     }).join('');
     const sheet = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:I${5 + rows.length}"/><cols><col min="1" max="9" width="18" customWidth="1"/></cols><sheetData><row r="2">${strCell('E2', 'Ana Clara')}${strCell('F2', 'Bruno')}${strCell('G2', 'Carla')}${strCell('H2', 'Diego')}${strCell('I2', 'Eduardo')}</row><row r="5">${strCell('B5', 'Desejo')}${strCell('C5', 'Herdeiro')}${strCell('D5', 'Endereço')}${strCell('E5', 'Imobiliária A')}${strCell('F5', 'Imobiliária B')}${strCell('G5', 'Laudo Técnico')}${strCell('H5', 'Média das avaliações')}${strCell('I5', 'Condição do imóvel')}</row>${bodyRows}</sheetData></worksheet>`;
     const blob = makeSampleZip([
@@ -143,20 +143,20 @@
 
   function buildSampleFiles() {
     const baseRows = [
-      {wish: 'Ana Clara', owner: 'Ana Clara', address: 'Rua Afrânio Godoy, 559', v: [420000, 445000, 430000], condition: 'Bom'},
-      {wish: 'Ana Clara', owner: 'Bruno', address: 'Rua Cel. Cornélio Soares, 195', v: [310000, 325000, 315000], condition: 'Excelente'},
-      {wish: 'Carla', owner: 'Carla', address: 'Rua Enock Inácio de Oliveira, 482', v: [510000, 495000, 505000], condition: 'Bom'},
-      {wish: 'VAZIO', owner: '', address: 'Rua Joaquim Conrado de Lorena e Sá, 151', v: [185000, 195000, 190000], condition: 'Regular'},
-      {wish: 'Diego', owner: 'Diego', address: 'Rua José Alves da Silveira, 748', v: [360000, 375000, 368000], condition: 'Bom'},
-      {wish: 'Eduardo', owner: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Ruim'}
+      {wish: 'Ana Clara', address: 'Rua Afrânio Godoy, 559', v: [420000, 445000, 430000], condition: 'Bom'},
+      {wish: 'Ana Clara', address: 'Rua Cel. Cornélio Soares, 195', v: [310000, 325000, 315000], condition: 'Excelente'},
+      {wish: 'Carla', address: 'Rua Enock Inácio de Oliveira, 482', v: [510000, 495000, 505000], condition: 'Bom'},
+      {wish: 'VAZIO', address: 'Rua Joaquim Conrado de Lorena e Sá, 151', v: [185000, 195000, 190000], condition: 'Regular'},
+      {wish: 'Diego', address: 'Rua José Alves da Silveira, 748', v: [360000, 375000, 368000], condition: 'Bom'},
+      {wish: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Ruim'}
     ];
     const secondRows = [
-      {wish: 'Bruno', owner: 'Ana Clara', address: 'Rua Afrânio Godoy, 559', v: [420000, 445000, 430000], condition: 'Bom'},
-      {wish: 'Bruno', owner: 'Bruno', address: 'Rua Cel. Cornélio Soares, 195', v: [310000, 340000, 315000], condition: 'Excelente'},
-      {wish: 'Carla', owner: 'Carla', address: 'Rua Enock Inácio de Oliveira, 482', v: [510000, 495000, 505000], condition: 'Bom'},
-      {wish: 'VAZIO', owner: '', address: 'Rua Joaquim Conrado de Lorena e Sá, 151', v: [185000, 195000, 190000], condition: 'Regular'},
-      {wish: 'Diego', owner: 'Diego', address: 'Rua José Alves da Silveira, 748', v: [360000, 375000, 368000], condition: 'Bom'},
-      {wish: 'Eduardo', owner: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Regular'}
+      {wish: 'Bruno', address: 'R. Afranio Godoy, 559', v: [420000, 445000, 430000], condition: 'Bom'},
+      {wish: 'Bruno', address: 'R. Coronel Cornelio Soares, nº 195', v: [310000, 340000, 315000], condition: 'Excelente'},
+      {wish: 'Carla', address: 'Rua Enock Inácio de Oliveira, 482', v: [510000, 495000, 505000], condition: 'Bom'},
+      {wish: 'VAZIO', address: 'Rua Joaquim Conrado de Lorena e Sá, 151', v: [185000, 195000, 190000], condition: 'Regular'},
+      {wish: 'Diego', address: 'Rua José Alves da Silveira, 748', v: [360000, 375000, 368000], condition: 'Bom'},
+      {wish: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Regular'}
     ];
     return [
       makeSampleWorkbookFile('HERDEIROS-proposta-Ana.xlsx', baseRows),

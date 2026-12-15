@@ -898,12 +898,11 @@ body.has-inventory .file-item-name { max-width: 18rem; }
 }
 
 .col-photo { width: 8.5%; }
-.col-address { width: 20%; }
-.col-wish { width: 15.5%; }
-.col-heir { width: 9%; }
+.col-address { width: 24.5%; }
+.col-wish { width: 19%; }
 .col-val { width: 9.5%; }
-.col-avg { width: 9.5%; }
-.col-cond { width: 9%; }
+.col-avg { width: 10%; }
+.col-cond { width: 9.5%; }
 
 .ledger-table thead th {
   padding: 0.72rem 0.65rem;
@@ -1161,19 +1160,7 @@ body.has-inventory .file-item-name { max-width: 18rem; }
   font-size: 0.8rem;
 }
 
-/* Column 4: Herdeiro (Incumbent) */
-.owner-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--tint-ink, var(--ink-secondary));
-}
-
-.cell-empty { color: var(--ink-muted); font-size: 0.84rem; }
-
-/* Columns 5-7: Appraisal Numeric Inputs */
+/* Columns 4-6: Appraisal Numeric Inputs */
 .cell-val .field {
   width: 100%;
   min-height: 36px;

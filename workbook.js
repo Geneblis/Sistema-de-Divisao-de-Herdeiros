@@ -169,7 +169,26 @@ const Workbook = (() => {
   }
   const text = value => String(value ?? '').trim();
   const normalize = value => text(value).normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/\s+/g, ' ').toLowerCase();
-  const propertyKey = (address, incumbent) => JSON.stringify([normalize(address), normalize(incumbent)]);
+  function addressKey(value) {
+    return normalize(value)
+      .replace(/[º°]/g, ' ')
+      .replace(/\bs[\s_\/.-]*n\b/g, ' semnumero ')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .replace(/\br\b/g, 'rua')
+      .replace(/\bav\b/g, 'avenida')
+      .replace(/\b(?:tv|trav)\b/g, 'travessa')
+      .replace(/\bcel\b/g, 'coronel')
+      .replace(/\bdep\b/g, 'deputado')
+      .replace(/\bdr\b/g, 'doutor')
+      .replace(/\bprof\b/g, 'professor')
+      .replace(/\bsto\b/g, 'santo')
+      .replace(/\bsta\b/g, 'santa')
+      .replace(/\b(?:n|no|num|numero)\s+(?=\d)/g, ' ')
+      .replace(/\b(?:de|da|do|das|dos)\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  const propertyKey = address => addressKey(address);
   const conditionsDefault = ['Excelente', 'Bom', 'Regular', 'Ruim', 'Crítico'];
   const EMPTY_WISH_TOKENS = new Set(['', 'vazio', 'nenhum', 'nenhuma', 'sem interesse', 'sem interessados', 'sem destino', '-', '—', '–', 'n/a', 'na', 'nd', 'n/d']);
   const EMPTY_NUM_TOKENS = new Set(['', '-', '—', '–', 'n/a', 'na', 'nd', 'n/d', 'sem avaliacao', 'a confirmar', 'pendente']);
@@ -379,16 +398,16 @@ const Workbook = (() => {
     for (const row of rowNumbers) {
       const address = text(table.get('D' + row));
       if (!address) continue;
-      const incumbent = text(table.get('C' + row));
-      const key = propertyKey(address, incumbent);
+      const key = propertyKey(address);
       const wish = text(table.get('B' + row));
       const rawInterests = exported && heirFlagCols.length === heirs.length && heirs.length > 0
         ? heirs.filter((_, i) => Number(table.get(heirFlagCols[i] + row)) === 1)
         : resolveWishNames(parseWishTokens(wish), heirs);
       const values = ['E', 'F', 'G'].map(letter => valueOrNull(table.get(letter + row), row));
+      const originalAverage = valueOrNull(table.get('H' + row), row);
       const condition = text(table.get('I' + row));
       const depreciation = depCol ? rate(table.get(depCol + row), percentages.has(styles.get(depCol + row))) : null;
-      const occupancy = occCol ? (text(table.get(occCol + row)) || (incumbent ? 'Ocupado' : 'A confirmar')) : (incumbent ? 'Ocupado' : 'A confirmar');
+      const occupancy = occCol ? (text(table.get(occCol + row)) || 'A confirmar') : 'A confirmar';
       const previousWarnings = warnCol ? text(table.get(warnCol + row)).split(', ').filter(Boolean) : [];
       const previousNotes = notesCol ? text(table.get(notesCol + row)) : '';
 
@@ -416,19 +435,14 @@ const Workbook = (() => {
       }
 
       const record = {
-        key, row, address, incumbent, image: hyperlinks.get('A' + row) || hyperlinks.get('D' + row),
-        interests: rawInterests, values, condition, previousWarnings, previousNotes,
+        key, row, address, incumbent: '', image: hyperlinks.get('A' + row) || hyperlinks.get('D' + row),
+        interests: rawInterests, values, originalAverage, condition, previousWarnings, previousNotes,
         occupancy, depreciation, extraFields
       };
       if (rows.has(key)) {
         const existing = rows.get(key);
-        existing.interests = [...new Set([...existing.interests, ...record.interests])];
-        existing.values = existing.values.map((v, idx) => v ?? record.values[idx]);
-        if (!existing.condition && record.condition) existing.condition = record.condition;
-        if (existing.depreciation == null && record.depreciation != null) existing.depreciation = record.depreciation;
-        if ((!existing.occupancy || existing.occupancy === 'A confirmar') && record.occupancy) existing.occupancy = record.occupancy;
-        if (!existing.image && record.image) existing.image = record.image;
-        existing.extraFields = {...existing.extraFields, ...record.extraFields};
+        if (!existing.extraOccurrences) existing.extraOccurrences = [];
+        existing.extraOccurrences.push(record);
       } else {
         rows.set(key, record);
       }
@@ -459,33 +473,24 @@ const Workbook = (() => {
       .sort((a, b) => a.colIndex - b.colIndex);
 
     const wishCol = headerCols.find(h => h.col !== addressCol && /^(desejo|interessad|preferencia|escolha)/.test(h.norm))?.col;
-    const incumbentCol = headerCols.find(h => h.col !== addressCol && h.col !== wishCol && /^(herdeiro|posse|possuidor|titular|proprietario)/.test(h.norm))?.col;
+    const ignoredHeirCol = headerCols.find(h => h.col !== addressCol && h.col !== wishCol && /^(herdeiro|posse|possuidor|titular|proprietario)/.test(h.norm))?.col;
     const conditionCol = headerCols.find(h => h.col !== addressCol && /^(condicao|estado|conservacao|status)/.test(h.norm))?.col;
     const occupancyCol = headerCols.find(h => h.col !== addressCol && /^ocupac/.test(h.norm))?.col;
     const depCol = headerCols.find(h => h.col !== addressCol && h.norm.includes('depreciacao'))?.col;
     const imageCol = headerCols.find(h => /^(imagem|foto|link)/.test(h.norm))?.col;
 
-    const usedCore = new Set([addressCol, wishCol, incumbentCol, conditionCol, occupancyCol, depCol, imageCol].filter(Boolean));
+    const usedCore = new Set([addressCol, wishCol, ignoredHeirCol, conditionCol, occupancyCol, depCol, imageCol].filter(Boolean));
     const valueCandidates = headerCols.filter(h => !usedCore.has(h.col) && isAppraisalHeader(h.norm));
     const valueCols = valueCandidates.slice(0, 3);
     for (const vc of valueCols) usedCore.add(vc.col);
 
     const mediaCol = headerCols.find(h => !usedCore.has(h.col) && h.norm.startsWith('media'))?.col;
-    if (mediaCol && valueCols.length > 0) usedCore.add(mediaCol);
+    if (mediaCol) usedCore.add(mediaCol);
 
     const extraCols = headerCols.filter(h => !usedCore.has(h.col));
     const labels = [0, 1, 2].map(i => valueCols[i]?.label || ('Avaliação ' + (i + 1)));
 
     const heirs = [];
-    const seenHeirs = new Set();
-    const addHeir = name => {
-      const clean = text(name);
-      const norm = normalize(clean);
-      if (!norm || EMPTY_WISH_TOKENS.has(norm) || seenHeirs.has(norm)) return;
-      seenHeirs.add(norm);
-      heirs.push(clean);
-    };
-
     const conditionOptions = conditionCol ? listValues(doc, conditionCol, headerRow + 1) : [];
     const rowNumbers = [...byRow.keys()].filter(r => r > headerRow).sort((a, b) => a - b);
     const rows = new Map();
@@ -496,21 +501,17 @@ const Workbook = (() => {
       const address = text(rowCells?.get(addressCol));
       const normAddr = normalize(address);
       if (!address || normAddr === 'total' || normAddr.startsWith('total ') || normAddr.startsWith('monte-mor') || normAddr.startsWith('resumo')) continue;
-      const incumbent = incumbentCol ? text(rowCells?.get(incumbentCol)) : '';
-      if (incumbent) addHeir(incumbent);
-      const key = propertyKey(address, incumbent);
+      const key = propertyKey(address);
       const wishRaw = wishCol ? rowCells?.get(wishCol) : '';
       const interests = wishCol ? resolveWishNames(parseWishTokens(wishRaw), heirs) : [];
       const values = [0, 1, 2].map(i => valueCols[i] ? valueOrNull(rowCells?.get(valueCols[i].col), row) : null);
-      if (values.every(v => v == null) && mediaCol) {
-        const mediaVal = valueOrNull(rowCells?.get(mediaCol), row);
-        if (mediaVal != null) values[0] = mediaVal;
+      const originalAverage = mediaCol ? valueOrNull(rowCells?.get(mediaCol), row) : null;
+      if (values.every(v => v == null) && originalAverage != null) {
+        values[0] = originalAverage;
       }
       const condition = conditionCol ? text(rowCells?.get(conditionCol)) : '';
       const depreciation = depCol ? rate(rowCells?.get(depCol), percentages.has(styles.get(depCol + row))) : null;
-      const occupancy = occupancyCol
-        ? (text(rowCells?.get(occupancyCol)) || (incumbent ? 'Ocupado' : 'A confirmar'))
-        : (incumbent ? 'Ocupado' : 'A confirmar');
+      const occupancy = occupancyCol ? (text(rowCells?.get(occupancyCol)) || 'A confirmar') : 'A confirmar';
 
       const extraFields = {};
       for (const h of extraCols) {
@@ -535,18 +536,13 @@ const Workbook = (() => {
 
       const image = (imageCol && hyperlinks.get(imageCol + row)) || hyperlinks.get(addressCol + row) || hyperlinks.get('A' + row);
       const record = {
-        key, row, address, incumbent, image, interests, values, condition,
+        key, row, address, incumbent: '', image, interests, values, originalAverage, condition,
         previousWarnings: [], previousNotes: '', occupancy, depreciation, extraFields
       };
       if (rows.has(key)) {
         const existing = rows.get(key);
-        existing.interests = [...new Set([...existing.interests, ...record.interests])];
-        existing.values = existing.values.map((v, idx) => v ?? record.values[idx]);
-        if (!existing.condition && record.condition) existing.condition = record.condition;
-        if (existing.depreciation == null && record.depreciation != null) existing.depreciation = record.depreciation;
-        if ((!existing.occupancy || existing.occupancy === 'A confirmar') && record.occupancy) existing.occupancy = record.occupancy;
-        if (!existing.image && record.image) existing.image = record.image;
-        existing.extraFields = {...existing.extraFields, ...record.extraFields};
+        if (!existing.extraOccurrences) existing.extraOccurrences = [];
+        existing.extraOccurrences.push(record);
       } else {
         rows.set(key, record);
       }
@@ -753,7 +749,7 @@ const Workbook = (() => {
     for (const property of model.rows) {
       const row = property.row;
       const calc = summary.properties.get(property.key);
-      set('C' + row, property.incumbent || '');
+      set('C' + row, '');
       set('D' + row, property.address);
       property.values.forEach((value, i) => set(column(4 + i) + row, value));
       set('I' + row, property.condition);
@@ -766,7 +762,11 @@ const Workbook = (() => {
       const wishes = model.heirs.map((_, i) => 'IF(' + column(flagStart + i) + row + '=1,' + column(flagStart + i) + '$5&"; ","")').join('&');
       const joined = property.interests.length ? model.heirs.filter(name => property.interests.includes(name)).join('; ') + '; ' : 'VAZIO';
       set('B' + row, joined, 'IF(' + count + '=0,"VAZIO",' + wishes + ')');
-      set(average, calc.gross == null ? '' : calc.gross / 100, 'IF(COUNT(E' + row + ':G' + row + ')=0,"",AVERAGE(E' + row + ':G' + row + '))');
+      if (property.lockedAverage != null) {
+        set(average, calc.gross == null ? '' : calc.gross / 100, null, moneyStyle);
+      } else {
+        set(average, calc.gross == null ? '' : calc.gross / 100, 'IF(COUNT(E' + row + ':G' + row + ')=0,"",AVERAGE(E' + row + ':G' + row + '))');
+      }
       set(net, calc.net == null ? '' : calc.net / 100, 'IF(ISNUMBER(' + average + '),ROUND(' + average + '*(1-' + depCol + row + '/100),2),"")', moneyStyle);
       set(count, calc.count, 'COUNTIF(' + flagFirstCol + row + ':' + flagLastCol + row + ',1)');
       for (let i = 0; i < n; i++) {
@@ -841,5 +841,5 @@ const Workbook = (() => {
     output.set('xl/workbook.xml', encoder.encode(serializer.serializeToString(bookCopy)));
     return zip(output);
   }
-  return {read, save, normalize, parseNumeric};
+  return {read, save, normalize, addressKey, parseNumeric};
 })();

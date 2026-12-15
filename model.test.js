@@ -6,22 +6,22 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 function loadModel() {
-  const normalize = value =>
-    String(value ?? '')
-      .trim()
-      .normalize('NFD')
-      .replace(/\p{Diacritic}/gu, '')
-      .replace(/\s+/g, ' ')
-      .toLowerCase();
-
+  const wbSource = fs.readFileSync('workbook.js', 'utf8');
   const catalogSource = fs.readFileSync('imagens/catalogo.js', 'utf8');
   const context = vm.createContext({
-    Workbook: { normalize },
+    TextDecoder,
+    TextEncoder,
+    Uint32Array,
   });
+  vm.runInContext(`${wbSource}\nglobalThis.Workbook = Workbook;`, context);
   vm.runInContext(`${catalogSource}\nglobalThis.PropertyPhotos = PropertyPhotos;`, context);
   const source = fs.readFileSync('model.js', 'utf8');
   vm.runInContext(`${source}\nglobalThis.__model = InheritanceModel;`, context);
-  return { InheritanceModel: context.__model, PropertyPhotos: context.PropertyPhotos };
+  return {
+    Workbook: context.Workbook,
+    InheritanceModel: context.__model,
+    PropertyPhotos: context.PropertyPhotos,
+  };
 }
 
 test('InheritanceModel merges proposals, detects conflicts, classifies off-average heirs, and builds chart breakdowns', () => {
@@ -207,10 +207,10 @@ test('InheritanceModel unions heterogeneous multi-file batches, aligns reordered
   // All 4 extra columns discovered across both files
   assert.deepEqual(Array.from(merged.extraColumns), ['Área (m²)', 'Matrícula', 'IPTU', 'Observações']);
 
-  // Merged property 1 combines interests, reordered appraisals, incumbent, and all extraFields from both files
+  // Merged property 1 combines interests, reordered appraisals, and all extraFields while ignoring Herdeiro/incumbent
   const p1 = merged.rows[0];
   assert.equal(p1.address, 'Rua Afrânio Godoy, 559');
-  assert.equal(p1.incumbent, 'Ana');
+  assert.equal(p1.incumbent, '');
   assert.deepEqual(Array.from(p1.interests), ['Ana', 'Carla']);
   assert.deepEqual(Array.from(p1.values), [400000, 410000, 420000]);
   assert.equal(p1.extraFields['Área (m²)'], '120');
@@ -249,4 +249,103 @@ test('Workbook.parseNumeric parses Brazilian/US currency strings and ignores emp
   assert.equal(parseNumeric('—'), null);
   assert.equal(parseNumeric('N/A'), null);
   assert.equal(parseNumeric(''), null);
+});
+
+test('Workbook.addressKey normalizes abbreviations, accents, punctuation, and s/n', () => {
+  const { Workbook } = loadModel();
+  assert.equal(
+    Workbook.addressKey('Rua Cel. Cornélio Soares, 195'),
+    Workbook.addressKey('R. Coronel Cornelio Soares, nº 195')
+  );
+  assert.equal(
+    Workbook.addressKey('Travessa Francisco Gomes, n.75'),
+    Workbook.addressKey('Trav. Francisco Gomes 75')
+  );
+  assert.equal(
+    Workbook.addressKey('Av. Dep. Afrânio Ribeiro, s/nº'),
+    Workbook.addressKey('Avenida Deputado Afranio Ribeiro, s_n')
+  );
+  assert.equal(
+    Workbook.addressKey('Rua Joaquim Conrado de Lorena e Sá, 151'),
+    Workbook.addressKey('r joaquim conrado lorena e sa 151')
+  );
+});
+
+test('Matching addresses join filled appraisals without altering original Média, ignore Herdeiro, and unlock Média on manual edit', () => {
+  const { InheritanceModel } = loadModel();
+
+  const makeRow = (key, row, address, incumbent, interests, values, originalAverage, extraOccurrences) => ({
+    key,
+    row,
+    address,
+    incumbent,
+    interests,
+    values,
+    originalAverage,
+    condition: 'Bom',
+    depreciation: null,
+    occupancy: 'A confirmar',
+    previousWarnings: [],
+    previousNotes: '',
+    extraFields: {},
+    extraOccurrences,
+  });
+
+  // File 1 has explicit originalAverage = 300000 on Rua Cel. Cornélio Soares, 195
+  // AND an intra-sheet duplicate on Rua Afrânio Godoy, 559 without originalAverage (base avg = 400000)
+  const intraDup = makeRow('dup2', 8, 'R. Afranio Godoy, nº 559', 'Ignorar 2', ['Bruno'], [null, 500000, null], null);
+  const book1 = {
+    sheets: [{
+      source: 'Planilha-1.xlsx',
+      heirs: ['Ana', 'Bruno'],
+      labels: ['Imobiliária A', 'Imobiliária B', 'Laudo'],
+      conditions: ['Bom'],
+      rows: new Map([
+        ['a1', makeRow('a1', 6, 'Rua Cel. Cornélio Soares, 195', 'Ignorar Herdeiro A', ['Ana'], [300000, null, null], 300000)],
+        ['a2', makeRow('a2', 7, 'Rua Afrânio Godoy, 559', 'Ignorar 1', ['Ana'], [400000, null, null], null, [intraDup])],
+      ]),
+    }],
+  };
+
+  // File 2 matches Rua Cel. Cornélio Soares, 195 via abbreviation + accent + nº, adding slots 2 & 3
+  const book2 = {
+    sheets: [{
+      source: 'Planilha-2.xlsx',
+      heirs: ['Ana', 'Bruno'],
+      labels: ['Imobiliária A', 'Imobiliária B', 'Laudo'],
+      conditions: ['Bom'],
+      rows: new Map([
+        ['b1', makeRow('b1', 6, 'R. Coronel Cornelio Soares, nº 195', 'Ignorar Herdeiro B', ['Bruno'], [null, 360000, 390000], 375000)],
+      ]),
+    }],
+  };
+
+  const merged = InheritanceModel.makeModel([book1, book2]);
+  assert.equal(merged.rows.length, 2);
+
+  // Cross-file merge: joined all 3 appraisals, unioned Desejo, ignored Herdeiro, preserved original Média (300k, NOT 350k!)
+  const p1 = merged.rows[0];
+  assert.equal(p1.incumbent, '');
+  assert.deepEqual(Array.from(p1.interests), ['Ana', 'Bruno']);
+  assert.deepEqual(Array.from(p1.values), [300000, 360000, 390000]);
+  assert.equal(p1.lockedAverage, 300000);
+
+  // Intra-sheet merge without cached Média: joined [400k, 500k, null], preserved base Média (400k, NOT 450k!)
+  const p2 = merged.rows[1];
+  assert.equal(p2.incumbent, '');
+  assert.deepEqual(Array.from(p2.interests), ['Ana', 'Bruno']);
+  assert.deepEqual(Array.from(p2.values), [400000, 500000, null]);
+  assert.equal(p2.lockedAverage, 400000);
+
+  const summary = InheritanceModel.calculate(merged);
+  assert.equal(summary.properties.get(p1.key).gross, 30000000);
+  assert.equal(summary.properties.get(p2.key).gross, 40000000);
+  assert.equal(summary.gross, 70000000);
+
+  // Manually editing an appraisal value unlocks lockedAverage and recalculates arithmetic mean live
+  InheritanceModel.assign(merged, p1.key, 330000, 'values', 0);
+  assert.equal(p1.lockedAverage, null);
+  const afterEdit = InheritanceModel.calculate(merged);
+  // (330000 + 360000 + 390000) / 3 = 360000 -> 36000000 cents
+  assert.equal(afterEdit.properties.get(p1.key).gross, 36000000);
 });

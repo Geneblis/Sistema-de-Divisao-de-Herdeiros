@@ -27,11 +27,20 @@ function makeModel(workbooks) {
 
   // 2. Determine canonical 3 evaluator labels across all sheets
   const defaultLabels = ['Avaliação 1', 'Avaliação 2', 'Avaliação 3'];
-  const labels = [0, 1, 2].map(i => {
-    for (const sheet of sheets) {
+  const defaultLabelNorms = new Set(defaultLabels.map(label => Workbook.normalize(label)));
+  const discoveredLabels = [];
+  const discoveredNorms = new Set();
+  for (const sheet of sheets) {
+    for (let i = 0; i < 3; i++) {
       const candidate = String(sheet.labels?.[i] ?? '').trim();
-      if (candidate && Workbook.normalize(candidate) !== Workbook.normalize(defaultLabels[i])) return candidate;
+      const norm = Workbook.normalize(candidate);
+      if (!norm || defaultLabelNorms.has(norm) || discoveredNorms.has(norm)) continue;
+      discoveredNorms.add(norm);
+      discoveredLabels.push(candidate);
     }
+  }
+  const labels = [0, 1, 2].map(i => {
+    if (discoveredLabels[i]) return discoveredLabels[i];
     return String(sheets[0].labels?.[i] ?? '').trim() || defaultLabels[i];
   });
   const baseLabelNorms = labels.map(label => Workbook.normalize(label));
@@ -65,13 +74,15 @@ function makeModel(workbooks) {
   };
   for (const sheet of sheets) {
     for (const cond of sheet.conditions || []) registerCondition(cond);
-    for (const row of sheet.rows.values()) registerCondition(row.condition);
+    for (const row of sheet.rows.values()) {
+      registerCondition(row.condition);
+      for (const extra of row.extraOccurrences || []) registerCondition(extra.condition);
+    }
   }
   const conditions = [...conditionMap.values()];
 
-  // 4. Union ALL properties across ALL sheets/workbooks (merging matching addresses cleanly)
+  // 4. Union ALL properties across ALL sheets/workbooks (merging strictly by canonical address)
   const grouped = new Map();
-  const byAddress = new Map();
   const extraColumnMap = new Map();
   const registerExtraColumn = label => {
     const clean = String(label ?? '').trim();
@@ -81,24 +92,19 @@ function makeModel(workbooks) {
     return clean;
   };
 
+  const toAddressKey = address => (
+    Workbook.addressKey ? Workbook.addressKey(address) : Workbook.normalize(address)
+  );
+
   for (const sheet of sheets) {
     for (const header of sheet.extraHeaders || []) registerExtraColumn(header);
-    const orderedRows = [...sheet.rows.values()].sort((a, b) => a.row - b.row);
+    const orderedRows = [...sheet.rows.values()]
+      .sort((a, b) => a.row - b.row)
+      .flatMap(item => [item, ...(item.extraOccurrences || [])]);
+
     for (const property of orderedRows) {
-      const addrNorm = Workbook.normalize(property.address);
-      const incNorm = Workbook.normalize(property.incumbent);
-      let groupKey = property.key;
-      if (!grouped.has(groupKey)) {
-        const candidates = byAddress.get(addrNorm) || [];
-        // Merge when exact address already exists and either side has blank incumbent (unambiguous match)
-        if (candidates.length === 1) {
-          const existingGroup = grouped.get(candidates[0]);
-          const existingInc = Workbook.normalize(existingGroup.base.incumbent);
-          if (!incNorm || !existingInc) {
-            groupKey = candidates[0];
-          }
-        }
-      }
+      const addrKey = toAddressKey(property.address);
+      const groupKey = addrKey || property.key || Workbook.normalize(property.address);
       const alignedValues = alignValues(sheet.labels, property.values || [null, null, null]);
       const normalizedExtras = {};
       for (const [k, v] of Object.entries(property.extraFields || {})) {
@@ -108,17 +114,18 @@ function makeModel(workbooks) {
       }
       const proposal = {
         ...property,
+        incumbent: '',
         values: alignedValues,
+        originalAverage: Number.isFinite(property.originalAverage) ? property.originalAverage : null,
         extraFields: normalizedExtras,
         source: sheet.source
       };
+      delete proposal.extraOccurrences;
+
       if (!grouped.has(groupKey)) {
         grouped.set(groupKey, {base: proposal, proposals: [proposal]});
-        if (!byAddress.has(addrNorm)) byAddress.set(addrNorm, []);
-        byAddress.get(addrNorm).push(groupKey);
       } else {
         const entry = grouped.get(groupKey);
-        if (!entry.base.incumbent && proposal.incumbent) entry.base.incumbent = proposal.incumbent;
         if (!entry.base.image && proposal.image) entry.base.image = proposal.image;
         entry.proposals.push(proposal);
       }
@@ -129,6 +136,11 @@ function makeModel(workbooks) {
     const distinct = [...new Set(values.filter(value => value != null && value !== ''))];
     if (distinct.length > 1 && !divergent.includes(label)) divergent.push(label);
     return distinct.length > 1 ? (fallback ?? distinct[0]) : (distinct[0] ?? fallback);
+  };
+
+  const averageOf = list => {
+    const nums = (list || []).filter(Number.isFinite);
+    return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : null;
   };
 
   const usedKeys = new Set();
@@ -145,13 +157,23 @@ function makeModel(workbooks) {
       base.values[i] ?? null,
       divergent
     ));
+    const joinedAvg = averageOf(values);
+    const explicitAvg = proposals.find(item => Number.isFinite(item.originalAverage))?.originalAverage ?? null;
+    const firstBaseAvg = proposals.map(item => averageOf(item.values)).find(Number.isFinite) ?? null;
+    const preservedAverage = explicitAvg != null
+      ? explicitAvg
+      : (proposals.length > 1 ? firstBaseAvg : null);
+    const lockedAverage = preservedAverage != null && (joinedAvg == null || Math.abs(preservedAverage - joinedAvg) > 0.005)
+      ? preservedAverage
+      : null;
+
     const condition = choose(proposals.map(item => item.condition), 'Condição', base.condition || '', divergent);
     const depreciation = choose(proposals.map(item => item.depreciation), 'Depreciação', base.depreciation ?? null, divergent);
     const occupancyCandidates = proposals.map(item => item.occupancy).filter(v => v && v !== 'A confirmar');
     const occupancy = choose(
       occupancyCandidates.length ? occupancyCandidates : proposals.map(item => item.occupancy),
       'Ocupação',
-      base.incumbent ? 'Ocupado' : 'A confirmar',
+      'A confirmar',
       divergent
     );
     const extraFields = {};
@@ -170,15 +192,17 @@ function makeModel(workbooks) {
       }
     }
     const sources = [...new Set(proposals.map(item => item.source))];
-    const baseKey = base.key || JSON.stringify([Workbook.normalize(base.address), Workbook.normalize(base.incumbent)]);
+    const baseKey = base.key || toAddressKey(base.address);
     const key = usedKeys.has(baseKey) ? baseKey + '#' + index : baseKey;
     usedKeys.add(key);
     return {
       ...base,
       key,
       row: 6 + index,
+      incumbent: '',
       interests,
       values,
+      lockedAverage,
       condition,
       depreciation,
       occupancy,
@@ -222,7 +246,9 @@ function calculate(model) {
   const unconditionedEntry = {label:'Sem condição', key:'sem-condicao', count:0, net:0};
   for (const property of model.rows) {
     const values = property.values.filter(Number.isFinite);
-    const grossValue = values.length ? values.reduce((a,b) => a + b,0) * 100 / values.length : null;
+    const grossValue = Number.isFinite(property.lockedAverage)
+      ? property.lockedAverage * 100
+      : (values.length ? values.reduce((a,b) => a + b,0) * 100 / values.length : null);
     const liquid = grossValue == null ? null : Math.round(grossValue * (10000 - Math.round((property.depreciation ?? 0) * 100)) / 10000 + 1e-7);
     const count = property.interests.length;
     const status = !count ? 'unassigned' : count > 1 ? 'disputed' : 'single';
@@ -305,8 +331,12 @@ function assign(model, key, value, field, index) {
     property.interests = model.heirs.filter(name => value.includes(name));
     return;
   }
-  if (field === 'values') property.values[index] = value;
-  else property[field] = value;
+  if (field === 'values') {
+    property.values[index] = value;
+    property.lockedAverage = null;
+  } else {
+    property[field] = value;
+  }
   const label = field === 'values' ? model.labels[index] : {condition:'Condição',depreciation:'Depreciação',occupancy:'Ocupação'}[field];
   property.divergent = property.divergent.filter(item => item !== label);
 }

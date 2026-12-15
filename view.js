@@ -421,7 +421,7 @@ const InheritanceView = (() => {
     renderCurrentDetails = () => {
       const current = calculation();
       valueBox.replaceChildren(
-        detailLine('Média das avaliações', money(current.gross)),
+        detailLine(Number.isFinite(property.lockedAverage) ? 'Média mantida da planilha' : 'Média das avaliações', money(current.gross)),
         detailLine('Desconto por depreciação', money(current.gross == null ? null : Math.round(current.gross) - current.net)),
         detailLine('Valor líquido', money(current.net)),
         ...current.parts.flatMap((amount,index) => amount ? [detailLine('Parcela · ' + current.people[index], money(amount))] : [])
@@ -713,7 +713,6 @@ const InheritanceView = (() => {
       {label: 'Imagem', cls: 'th-photo'},
       {label: 'Imóvel', cls: 'th-address'},
       {label: 'Desejo', cls: 'th-wish'},
-      {label: 'Herdeiro', cls: 'th-heir'},
       {label: model.labels[0] || 'Avaliação 1', cls: 'th-num'},
       {label: model.labels[1] || 'Avaliação 2', cls: 'th-num'},
       {label: model.labels[2] || 'Avaliação 3', cls: 'th-num'},
@@ -788,45 +787,41 @@ const InheritanceView = (() => {
       wishTrigger.setAttribute('aria-expanded', 'false');
       wishTrigger.setAttribute('aria-label', group(property.address, 'Escolher interessados'));
 
-      // Col 4: Herdeiro (incumbent / posse)
-      const heirCell = node('td', null, 'cell-heir', row);
-      if (property.incumbent) {
-        const ownerIndex = model.heirs.findIndex(name => Workbook.normalize(property.incumbent).includes(Workbook.normalize(name)));
-        const tone = ownerIndex !== -1 ? ' tone' + (ownerIndex % 5) : '';
-        const ownerWrap = node('span', null, 'owner-badge' + tone, heirCell);
-        if (ownerIndex !== -1) node('span', null, 'heir-swatch' + tone, ownerWrap);
-        node('span', property.incumbent, 'owner-text', ownerWrap);
-      } else {
-        node('span', '—', 'cell-empty', heirCell);
-      }
-
-      // Col 5-7: 3 Editable Appraisal Values
+      // Col 4-6: 3 Editable Appraisal Values
       property.values.forEach((value, index) => {
         const valCell = node('td', null, 'cell-val', row);
         valCell.append(numberField(value, group(property.address, model.labels[index]), 1e10, amount => change('values', amount, index)));
       });
 
-      // Col 8: Average Valuation (Bold Single-Line Tabular)
+      // Col 7: Average Valuation (Bold Single-Line Tabular)
       const avgCell = node('td', null, 'cell-avg', row);
       const average = action('—', 'calc-button mono', () => {
         const values = property.values.filter(Number.isFinite);
-        const explanation = !values.length
-          ? 'Informe ao menos uma avaliação para calcular a média.'
-          : '(' + values.map(v => money(v * 100)).join(' + ') + ') ÷ ' + values.length + ' = ' + money(current().gross) + '.';
+        let explanation;
+        if (Number.isFinite(property.lockedAverage)) {
+          const joinedList = values.length ? values.map(v => money(v * 100)).join(' · ') : 'nenhuma';
+          explanation = 'Média original da planilha mantida sem alteração: ' + money(current().gross)
+            + '. Avaliações reunidas: ' + joinedList
+            + '. Ao editar qualquer avaliação na tabela, a média passa a ser recalculada.';
+        } else {
+          explanation = !values.length
+            ? 'Informe ao menos uma avaliação para calcular a média.'
+            : '(' + values.map(v => money(v * 100)).join(' + ') + ') ÷ ' + values.length + ' = ' + money(current().gross) + '.';
+        }
         showDetails('Média das avaliações · ' + property.address, [make('p', explanation, 'detail-values')]);
       }, avgCell);
       average.setAttribute('aria-label', group(property.address, 'Como calcular a média'));
       const netNote = node('span', '', 'avg-net-note mono', avgCell);
       netNote.hidden = true;
 
-      // Col 9: Condition Select
+      // Col 8: Condition Select
       const condCell = node('td', null, 'cell-cond', row);
       const condition = selectField(model.conditions, property.condition, group(property.address, 'Condição do imóvel'), value => change('condition', value), true);
       condCell.append(condition);
 
       const extraSearch = Object.entries(property.extraFields || {}).map(([k, v]) => k + ' ' + v).join(' ');
       const sourceSearch = (property.sources || []).join(' ');
-      const search = Workbook.normalize(property.address + ' ' + property.incumbent + ' ' + property.condition + ' ' + extraSearch + ' ' + sourceSearch);
+      const search = Workbook.normalize(property.address + ' ' + property.interests.join(' ') + ' ' + property.condition + ' ' + extraSearch + ' ' + sourceSearch);
       views.set(property.key, {
         row, wishTrigger, status, missingCond, occNote, divergent, average, netNote, condition, property, search
       });
@@ -920,6 +915,11 @@ const InheritanceView = (() => {
       view.divergent.hidden = !property.divergent.length;
 
       view.average.textContent = money(item.gross);
+      if (Number.isFinite(property.lockedAverage)) {
+        view.average.title = 'Média original da planilha mantida sem alteração (clique para detalhes)';
+      } else {
+        view.average.removeAttribute('title');
+      }
       if (property.depreciation) {
         view.netNote.textContent = 'Líq. ' + money(item.net);
         view.netNote.hidden = false;
@@ -936,7 +936,7 @@ const InheritanceView = (() => {
       view.condition.className = 'field condition-select ' + (isMissingCond ? 'condition-empty' : 'condition-' + condKey);
       const extraSearch = Object.entries(property.extraFields || {}).map(([k, v]) => k + ' ' + v).join(' ');
       const sourceSearch = (property.sources || []).join(' ');
-      view.search = Workbook.normalize(property.address + ' ' + property.incumbent + ' ' + property.condition + ' ' + extraSearch + ' ' + sourceSearch);
+      view.search = Workbook.normalize(property.address + ' ' + property.interests.join(' ') + ' ' + property.condition + ' ' + extraSearch + ' ' + sourceSearch);
     };
 
     if (changedKey) {
