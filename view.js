@@ -325,7 +325,7 @@ const InheritanceView = (() => {
       parcels.append(detailLine(property.address + ' · ' + reason, money(part)));
     }
     if (!hasParcels) parcels.append(make('p', 'Nenhum imóvel escolhido por ' + name + ' no momento.'));
-    showDetails('Cálculo por Escolha · ' + name, [box, parcels]);
+    showDetails('Escolhas · ' + name, [box, parcels]);
   }
 
   byId('metric-gross')?.addEventListener('click', () => {
