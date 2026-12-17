@@ -191,15 +191,17 @@
     }
   }
 
-  async function runImport(label) {
+  async function runImport(label, customFiles = null) {
+    const batch = customFiles || state.files;
+    if (!batch.length) return;
     state.busy = true;
     syncImport();
-    view.message('Lendo ' + state.files.length + ' arquivo(s)…');
+    view.message('Lendo ' + batch.length + ' arquivo(s)…');
     try {
       const books = [];
       const errors = [];
       let keptTemplate = false;
-      for (const file of state.files) {
+      for (const file of batch) {
         try {
           const book = await Workbook.read(file, !keptTemplate);
           if (book.book && book.entries) keptTemplate = true;
@@ -271,8 +273,10 @@
 
   byId('demo')?.addEventListener('click',() => {
     if (state.busy) return;
-    selectFiles(buildSampleFiles(), false);
-    runImport('Inventário de exemplo carregado (2 propostas simuladas).');
+    state.files = [];
+    view.chosen(state.files, removeFile);
+    syncImport();
+    runImport('Inventário de exemplo carregado (2 propostas simuladas).', buildSampleFiles());
   });
 
   byId('filters').addEventListener('click',event => {

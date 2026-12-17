@@ -251,8 +251,8 @@ test('Workbook.parseNumeric parses Brazilian/US currency strings and ignores emp
   assert.equal(parseNumeric(''), null);
 });
 
-test('Workbook.addressKey normalizes abbreviations, accents, punctuation, and s/n', () => {
-  const { Workbook } = loadModel();
+test('Workbook.addressKey and photoFor unify abbreviations, accents, neighborhoods, logradouro variants, and s/n', () => {
+  const { Workbook, InheritanceModel } = loadModel();
   assert.equal(
     Workbook.addressKey('Rua Cel. Cornélio Soares, 195'),
     Workbook.addressKey('R. Coronel Cornelio Soares, nº 195')
@@ -269,9 +269,107 @@ test('Workbook.addressKey normalizes abbreviations, accents, punctuation, and s/
     Workbook.addressKey('Rua Joaquim Conrado de Lorena e Sá, 151'),
     Workbook.addressKey('r joaquim conrado lorena e sa 151')
   );
+  assert.equal(
+    Workbook.addressKey('Rua Travessa Domingos Rodrigues, 188'),
+    Workbook.addressKey('Travessa Domingos Rodrigues, 188')
+  );
+  assert.equal(
+    Workbook.addressKey('Rua Afrânio Godoy, 559 - Centro'),
+    Workbook.addressKey('Rua Deputado Afrânio Ribeiro, 559')
+  );
+  // Sub-unit suffixes with numbers are preserved and do NOT collide
+  assert.notEqual(
+    Workbook.addressKey('Rua Afrânio Godoy, 559 - Loja 1'),
+    Workbook.addressKey('Rua Afrânio Godoy, 559 - Loja 2')
+  );
+
+  // Real photos resolve cleanly across every abbreviation/title variant (regression for R. Coronel Cornelio Soares, nº 195)
+  assert.equal(
+    InheritanceModel.photoFor('R. Coronel Cornelio Soares, nº 195'),
+    'imagens/Rua%20Cel%20Cornelio%20Soares%2C%20195_.jpg'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Travessa Domingos Rodrigues, 188'),
+    'imagens/Rua%20Travessa%20Domingos%20Rodrigues%2C%20188_.jpg'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Rua Deputado Afrânio Ribeiro, 559'),
+    'imagens/Rua%20Afr%C3%A2nio%20Godoy%2C%20559_.jpg'
+  );
+  for (const num of [559, 561, 565, 571, 575]) {
+    assert.equal(
+      InheritanceModel.photoFor(`Rua Deputado Afrânio Ribeiro de Godoy, ${num}`),
+      `imagens/Rua%20Afr%C3%A2nio%20Godoy%2C%20${num}_.jpg`
+    );
+  }
+  assert.equal(
+    InheritanceModel.photoFor('Rua Enoch Inácio de Oliveira, 482'),
+    'imagens/Rua%20Enock%20In%C3%A1cio%20de%20Oliveira%2C%20482_.jpg'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Rua Agostinho Nunes, 193'),
+    'imagens/Rua%20Agostinho%20Nunes%20de%20Magalh%C3%A3es%2C%20193_.jpg'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Rua Joaquim Conrado, 151'),
+    'imagens/Rua%20Joaquim%20Conrado%20de%20Lorena%20e%20S%C3%A1%2C%20151_.jpg'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Rua Cel. Cornélio Soares, S/N'),
+    'imagens/Rua%20Cel%20Cornelio%20Soares%2C%20s_n_.jpg'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Rua Joaquim Timóteo, 199'),
+    'imagens/R.%20Joaquim%20Tim%C3%B3teo%20de%20Lima%2C%20199%20-%20Alto%20Bom%20Jesus.jpg'
+  );
 });
 
-test('Matching addresses join filled appraisals without altering original Média, ignore Herdeiro, and unlock Média on manual edit', () => {
+test('Workbook.detectHeaderRow ignores title rows and Imóvel/Imagem link columns and picks the real Endereço column', () => {
+  const { Workbook } = loadModel();
+  assert.equal(Workbook.isValidAddressValue('Imagem'), false);
+  assert.equal(Workbook.isValidAddressValue('Ver foto'), false);
+  assert.equal(Workbook.isValidAddressValue('Total Geral'), false);
+  assert.equal(Workbook.isValidAddressValue('12345'), false);
+  assert.equal(Workbook.isValidAddressValue('Rua Cel. Cornélio Soares, 195'), true);
+
+  // Simulate a real messy spreadsheet:
+  // Row 1 = sheet title "Imóveis do Espólio"
+  // Row 5 = headers where Col A says "Imóvel" (with "Imagem" hyperlinks) and Col D says "Endereço"
+  const byRow = new Map([
+    [1, new Map([['A', 'Imóveis do Espólio']])],
+    [2, new Map([['E', 'Ana'], ['F', 'Bruno']])],
+    [5, new Map([
+      ['A', 'Imóvel'],
+      ['B', 'Interessado'],
+      ['C', 'Herdeiro'],
+      ['D', 'Endereço'],
+      ['E', 'João'],
+      ['F', 'Maria'],
+      ['G', 'Pedro'],
+      ['H', 'Valor Médio'],
+      ['I', 'Conservação'],
+    ])],
+    [6, new Map([
+      ['A', 'Imagem'], ['B', 'Ana'], ['C', 'Fulano'], ['D', 'Rua Cel. Cornélio Soares, 195'],
+      ['E', 180000], ['F', 200000], ['G', 189309.91], ['H', 189769.97], ['I', 'Bom'],
+    ])],
+    [7, new Map([
+      ['A', 'Imagem'], ['B', 'Bruno'], ['C', 'Beltrano'], ['D', 'Rua Afrânio Godoy, 559'],
+      ['E', 240000], ['F', 280950.19], ['G', 181800], ['H', 234250.06], ['I', 'Regular'],
+    ])],
+  ]);
+  const hyperlinks = new Map([
+    ['A6', 'https://drive.google.com/file/1'],
+    ['A7', 'https://drive.google.com/file/2'],
+  ]);
+
+  const detected = Workbook.detectHeaderRow(byRow, hyperlinks);
+  assert.ok(detected, 'Expected header row to be detected');
+  assert.equal(detected.headerRow, 5);
+  assert.equal(detected.addressCol, 'D');
+});
+
+test('Matching addresses join filled appraisals without altering original Média, ignore Herdeiro, stay coherent on conflicts, and unlock Média on manual edit', () => {
   const { InheritanceModel } = loadModel();
 
   const makeRow = (key, row, address, incumbent, interests, values, originalAverage, extraOccurrences) => ({
@@ -293,6 +391,7 @@ test('Matching addresses join filled appraisals without altering original Média
 
   // File 1 has explicit originalAverage = 300000 on Rua Cel. Cornélio Soares, 195
   // AND an intra-sheet duplicate on Rua Afrânio Godoy, 559 without originalAverage (base avg = 400000)
+  // AND a fully valued property on Rua Enock Inácio de Oliveira, 482 without cached H (base avg = 500000)
   const intraDup = makeRow('dup2', 8, 'R. Afranio Godoy, nº 559', 'Ignorar 2', ['Bruno'], [null, 500000, null], null);
   const book1 = {
     sheets: [{
@@ -303,11 +402,13 @@ test('Matching addresses join filled appraisals without altering original Média
       rows: new Map([
         ['a1', makeRow('a1', 6, 'Rua Cel. Cornélio Soares, 195', 'Ignorar Herdeiro A', ['Ana'], [300000, null, null], 300000)],
         ['a2', makeRow('a2', 7, 'Rua Afrânio Godoy, 559', 'Ignorar 1', ['Ana'], [400000, null, null], null, [intraDup])],
+        ['a3', makeRow('a3', 9, 'Rua Enock Inácio de Oliveira, 482', '', ['Ana'], [510000, 495000, 495000], null)],
       ]),
     }],
   };
 
   // File 2 matches Rua Cel. Cornélio Soares, 195 via abbreviation + accent + nº, adding slots 2 & 3
+  // AND has conflicting values + different originalAverage on Rua Enock Inácio de Oliveira, 482
   const book2 = {
     sheets: [{
       source: 'Planilha-2.xlsx',
@@ -316,12 +417,13 @@ test('Matching addresses join filled appraisals without altering original Média
       conditions: ['Bom'],
       rows: new Map([
         ['b1', makeRow('b1', 6, 'R. Coronel Cornelio Soares, nº 195', 'Ignorar Herdeiro B', ['Bruno'], [null, 360000, 390000], 375000)],
+        ['b3', makeRow('b3', 7, 'Rua Enock Inácio de Oliveira, 482', '', ['Bruno'], [280000, 290000, 293220], 287740)],
       ]),
     }],
   };
 
   const merged = InheritanceModel.makeModel([book1, book2]);
-  assert.equal(merged.rows.length, 2);
+  assert.equal(merged.rows.length, 3);
 
   // Cross-file merge: joined all 3 appraisals, unioned Desejo, ignored Herdeiro, preserved original Média (300k, NOT 350k!)
   const p1 = merged.rows[0];
@@ -337,10 +439,16 @@ test('Matching addresses join filled appraisals without altering original Média
   assert.deepEqual(Array.from(p2.values), [400000, 500000, null]);
   assert.equal(p2.lockedAverage, 400000);
 
+  // Conflicting valuations stay coherent: base values [510k, 495k, 495k] keep base avg 500k (NOT hijacked by book2's 287.740!)
+  const p3 = merged.rows[2];
+  assert.deepEqual(Array.from(p3.values), [510000, 495000, 495000]);
+  assert.equal(p3.lockedAverage, null);
+
   const summary = InheritanceModel.calculate(merged);
   assert.equal(summary.properties.get(p1.key).gross, 30000000);
   assert.equal(summary.properties.get(p2.key).gross, 40000000);
-  assert.equal(summary.gross, 70000000);
+  assert.equal(summary.properties.get(p3.key).gross, 50000000);
+  assert.equal(summary.gross, 120000000);
 
   // Manually editing an appraisal value unlocks lockedAverage and recalculates arithmetic mean live
   InheritanceModel.assign(merged, p1.key, 330000, 'values', 0);

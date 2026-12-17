@@ -171,20 +171,24 @@ const Workbook = (() => {
   const normalize = value => text(value).normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/\s+/g, ' ').toLowerCase();
   function addressKey(value) {
     return normalize(value)
+      .replace(/\.(?:jpeg|jpg|png|webp)$/i, '')
+      .replaceAll('_', ' ')
       .replace(/[º°]/g, ' ')
-      .replace(/\bs[\s_\/.-]*n\b/g, ' semnumero ')
+      .replace(/\b(?:s[\s\/.-]*n|sem\s+n(?:um(?:ero)?)?)\b/g, ' semnumero ')
+      .replace(/((?:\d+|semnumero))\s*[-–—]\s*(?:bairro\s+)?[a-z\s\/,]+$/i, '$1')
+      .replace(/\balto\s+bom\s+jesus\b/g, ' ')
       .replace(/[^\p{L}\p{N}]+/gu, ' ')
-      .replace(/\br\b/g, 'rua')
-      .replace(/\bav\b/g, 'avenida')
-      .replace(/\b(?:tv|trav)\b/g, 'travessa')
-      .replace(/\bcel\b/g, 'coronel')
-      .replace(/\bdep\b/g, 'deputado')
-      .replace(/\bdr\b/g, 'doutor')
-      .replace(/\bprof\b/g, 'professor')
-      .replace(/\bsto\b/g, 'santo')
-      .replace(/\bsta\b/g, 'santa')
       .replace(/\b(?:n|no|num|numero)\s+(?=\d)/g, ' ')
+      .replace(/\b(?:rua|r|avenida|av|travessa|trav|tv|estrada|est|rodovia|rod|alameda|al|praca|pca|largo)\b/g, ' ')
+      .replace(/\b(?:coronel|cel|deputado|dep|doutor|doutora|dr|dra|professor|professora|prof|profa|monsenhor|mons|general|gen|capitao|cap|major|maj|senador|sen|governador|gov|prefeito|pref)\b/g, ' ')
       .replace(/\b(?:de|da|do|das|dos)\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/\bafranio\s+ribeiro(?:\s+godoy)?\b/g, 'afranio godoy')
+      .replace(/\bjoaquim\s+conrado(?:\s+lorena)?(?:\s+e\s+sa)?\b/g, 'joaquim conrado')
+      .replace(/\bjoaquim\s+timoteo\s+lima\b/g, 'joaquim timoteo')
+      .replace(/\bagostinho\s+nunes\s+magalhaes\b/g, 'agostinho nunes')
+      .replace(/\bsebastiao\s+a\s+inacio\b/g, 'sebastiao inacio')
+      .replace(/\benoch\b/g, 'enock')
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -192,6 +196,24 @@ const Workbook = (() => {
   const conditionsDefault = ['Excelente', 'Bom', 'Regular', 'Ruim', 'Crítico'];
   const EMPTY_WISH_TOKENS = new Set(['', 'vazio', 'nenhum', 'nenhuma', 'sem interesse', 'sem interessados', 'sem destino', '-', '—', '–', 'n/a', 'na', 'nd', 'n/d']);
   const EMPTY_NUM_TOKENS = new Set(['', '-', '—', '–', 'n/a', 'na', 'nd', 'n/d', 'sem avaliacao', 'a confirmar', 'pendente']);
+  const INVALID_ADDRESS_TOKENS = new Set([
+    '', 'imagem', 'imagens', 'foto', 'fotos', 'ver foto', 'ver imagem', 'link', 'clique aqui', 'abrir foto',
+    'endereco', 'enderecos', 'imovel', 'imoveis', 'logradouro', 'propriedade', 'descricao', 'bem', 'bens',
+    'total', 'subtotal', 'totais', 'monte-mor', 'monte mor', 'resumo', 'media', 'medias',
+    'vazio', 'nenhum', 'nenhuma', '-', '—', '–', 'n/a', 'na', 'nd', 'n/d'
+  ]);
+  const IMAGE_PLACEHOLDER_TOKENS = new Set(['imagem', 'imagens', 'foto', 'fotos', 'ver foto', 'ver imagem', 'link', 'clique aqui', 'abrir foto', 'abrir']);
+
+  function isValidAddressValue(raw) {
+    const clean = text(raw);
+    if (!clean) return false;
+    const norm = normalize(clean);
+    if (INVALID_ADDRESS_TOKENS.has(norm)) return false;
+    if (/^(?:total|subtotal|monte[\s-]*mor|resumo|media\b|soma\b|observac|saldo\b|cota\b)/i.test(norm)) return false;
+    if (!/[a-z]/i.test(norm)) return false;
+    if (/^https?:\/\//i.test(clean)) return false;
+    return true;
+  }
 
   function colToIndex(letters) {
     let index = 0;
@@ -308,28 +330,156 @@ const Workbook = (() => {
     return byRow;
   }
 
-  function detectHeaderRow(byRow) {
-    const addressHeaderRe = /^(endereco|imovel|imoveis|propriedade|local|localizacao|bem|descricao|item|logradouro)\b/;
-    const rowNumbers = [...byRow.keys()].filter(r => r >= 1 && r <= 15).sort((a, b) => a - b);
-    for (const rowNum of rowNumbers) {
-      const cols = byRow.get(rowNum);
-      for (const [col, val] of cols) {
-        const norm = normalize(val);
-        if (norm && addressHeaderRe.test(norm)) {
-          return {headerRow: rowNum, addressCol: col, headers: cols};
-        }
-      }
-    }
-    return null;
-  }
-
   function isAppraisalHeader(norm) {
     if (!norm) return false;
-    if (norm.startsWith('media') || norm.includes('liquido') || norm.includes('parcela')
+    if (norm.startsWith('media') || norm.includes('valor medio') || norm.includes('liquido') || norm.includes('parcela')
       || norm.includes('depreciacao') || norm.includes('iptu') || norm.includes('aluguel')
       || norm.includes('condominio') || norm.includes('area') || norm.includes('metragem')
       || norm.includes('cota') || norm.includes('monte')) return false;
-    return /(avaliac|imobiliari|laudo|valor|preco|estimativa|mercado|orcamento)/.test(norm);
+    return /(avaliac|imobiliari|laudo|valor|preco|estimativa|mercado|orcamento|corretor|perito|parecer)/.test(norm);
+  }
+
+  function isExcludedFromNumericAppraisal(norm) {
+    if (!norm) return false;
+    return /(media|liquido|parcela|depreciacao|iptu|aluguel|condominio|area|metragem|m2|m²|matricula|registro|inscricao|cep|telefone|fone|cpf|cnpj|ano|qtd|quantidade|interessado|numero|nº|codigo|cod\b|id\b|item|cota|monte|saldo)/.test(norm);
+  }
+
+  function profileColumn(byRow, dataRows, col, hyperlinks) {
+    let nonEmpty = 0;
+    let validAddresses = 0;
+    let addressLike = 0;
+    let imagePlaceholders = 0;
+    let numericCount = 0;
+    let largeNumericCount = 0;
+    const distinctValid = new Set();
+
+    for (const r of dataRows) {
+      const val = byRow.get(r)?.get(col);
+      if (val == null || text(val) === '') continue;
+      nonEmpty++;
+      const clean = text(val);
+      const norm = normalize(clean);
+      const hasLink = Boolean(hyperlinks?.get(col + r));
+      if (IMAGE_PLACEHOLDER_TOKENS.has(norm) || /^https?:\/\//i.test(clean) || (hasLink && clean.length <= 14 && !/\d/.test(clean))) {
+        imagePlaceholders++;
+      }
+      const num = parseNumeric(val);
+      if (num != null && Number.isFinite(num)) {
+        numericCount++;
+        if (num >= 1000) largeNumericCount++;
+      }
+      if (isValidAddressValue(val)) {
+        validAddresses++;
+        distinctValid.add(norm);
+        if (/\b(?:rua|r\.|av|avenida|travessa|trav|tv|estrada|rodovia|lote|sitio|fazenda|terreno|casa|apto|apartamento|loja|ponto|sala|galpao|chacara|quadra|praca|s\/n)\b/i.test(norm)
+          || (/[a-z]{3,}/i.test(norm) && /\d/.test(norm))) {
+          addressLike++;
+        }
+      }
+    }
+    return {
+      nonEmpty,
+      validAddresses,
+      distinctValid: distinctValid.size,
+      addressLike,
+      imagePlaceholders,
+      numericCount,
+      largeNumericCount
+    };
+  }
+
+  function detectHeaderRow(byRow, hyperlinks) {
+    const allRowNumbers = [...byRow.keys()].sort((a, b) => a - b);
+    const candidateRows = allRowNumbers.filter(r => r >= 1 && r <= 20);
+    const strongAddrRe = /^(?:endereco|enderecos|logradouro)\b|\bendereco\b/;
+    const secondaryAddrRe = /^(?:imovel|imoveis|propriedade|localizacao|local|bem|bens|descricao)\b/;
+    const imageHeaderRe = /^(?:imagem|imagens|foto|fotos|link)\b/;
+    const wishHeaderRe = /^(?:desejo|interessad|preferencia|escolha)/;
+    const heirHeaderRe = /^(?:herdeiro|posse|possuidor|titular|proprietario)/;
+    const condHeaderRe = /^(?:condicao|estado|conservacao|status)/;
+    const mediaHeaderRe = /^media\b|\bvalor\s+medio\b/;
+
+    let best = null;
+    for (const rowNum of candidateRows) {
+      const cols = byRow.get(rowNum);
+      const headerCols = [...cols.entries()]
+        .map(([col, val]) => ({col, colIndex: colToIndex(col), label: text(val), norm: normalize(val)}))
+        .filter(h => h.label)
+        .sort((a, b) => a.colIndex - b.colIndex);
+      if (headerCols.length < 2) continue;
+
+      const dataRows = allRowNumbers.filter(r => r > rowNum).slice(0, 40);
+      if (!dataRows.length) continue;
+
+      let rowScore = 0;
+      const profiles = new Map();
+      const getProfile = col => {
+        if (!profiles.has(col)) profiles.set(col, profileColumn(byRow, dataRows, col, hyperlinks));
+        return profiles.get(col);
+      };
+
+      let strongAddrCandidates = [];
+      let secondaryAddrCandidates = [];
+      for (const h of headerCols) {
+        if (strongAddrRe.test(h.norm)) {
+          rowScore += 12;
+          strongAddrCandidates.push(h);
+        } else if (secondaryAddrRe.test(h.norm)) {
+          rowScore += 3;
+          secondaryAddrCandidates.push(h);
+        } else if (wishHeaderRe.test(h.norm)) {
+          rowScore += 5;
+        } else if (heirHeaderRe.test(h.norm)) {
+          rowScore += 3;
+        } else if (mediaHeaderRe.test(h.norm)) {
+          rowScore += 5;
+        } else if (condHeaderRe.test(h.norm)) {
+          rowScore += 4;
+        } else if (imageHeaderRe.test(h.norm)) {
+          rowScore += 2;
+        } else if (isAppraisalHeader(h.norm)) {
+          rowScore += 4;
+        }
+      }
+
+      if (rowScore < 6) continue;
+
+      const isUsableAddressCol = col => {
+        const p = getProfile(col);
+        if (p.validAddresses === 0) return false;
+        if (p.nonEmpty > 0 && p.imagePlaceholders / p.nonEmpty >= 0.5) return false;
+        if (p.nonEmpty > 0 && p.numericCount / p.nonEmpty >= 0.8) return false;
+        return true;
+      };
+
+      const pickBestCol = list => {
+        let chosen = null;
+        for (const h of list) {
+          if (!isUsableAddressCol(h.col)) continue;
+          const p = getProfile(h.col);
+          const colScore = p.addressLike * 4 + p.distinctValid * 2 + p.validAddresses;
+          if (!chosen || colScore > chosen.colScore) chosen = {col: h.col, colScore, profile: p};
+        }
+        return chosen;
+      };
+
+      let picked = pickBestCol(strongAddrCandidates) || pickBestCol(secondaryAddrCandidates);
+      if (!picked && rowScore >= 9) {
+        const fallbackCandidates = headerCols.filter(h =>
+          !imageHeaderRe.test(h.norm) && !wishHeaderRe.test(h.norm) && !heirHeaderRe.test(h.norm)
+          && !condHeaderRe.test(h.norm) && !mediaHeaderRe.test(h.norm) && !isAppraisalHeader(h.norm)
+        );
+        const candidate = pickBestCol(fallbackCandidates);
+        if (candidate && candidate.profile.addressLike > 0) picked = candidate;
+      }
+
+      if (!picked) continue;
+      const totalScore = rowScore * 10 + Math.min(picked.colScore, 200);
+      if (!best || totalScore > best.totalScore) {
+        best = {headerRow: rowNum, addressCol: picked.col, headers: cols, totalScore};
+      }
+    }
+    return best;
   }
 
   function buildStandardSheet(doc, path, table, styles, percentages, hyperlinks, fileName, sheetName, multiSheet, keepTemplate) {
@@ -397,7 +547,7 @@ const Workbook = (() => {
 
     for (const row of rowNumbers) {
       const address = text(table.get('D' + row));
-      if (!address) continue;
+      if (!isValidAddressValue(address)) continue;
       const key = propertyKey(address);
       const wish = text(table.get('B' + row));
       const rawInterests = exported && heirFlagCols.length === heirs.length && heirs.length > 0
@@ -464,7 +614,7 @@ const Workbook = (() => {
 
   function buildFlexibleSheet(doc, path, table, styles, percentages, hyperlinks, fileName, sheetName, multiSheet) {
     const byRow = groupRows(table);
-    const detected = detectHeaderRow(byRow);
+    const detected = detectHeaderRow(byRow, hyperlinks);
     if (!detected) return null;
     const {headerRow, addressCol, headers} = detected;
     const headerCols = [...headers.entries()]
@@ -472,35 +622,71 @@ const Workbook = (() => {
       .filter(h => h.label)
       .sort((a, b) => a.colIndex - b.colIndex);
 
+    const rowNumbers = [...byRow.keys()].filter(r => r > headerRow).sort((a, b) => a - b);
+    const sampleRows = rowNumbers.slice(0, 40);
+
     const wishCol = headerCols.find(h => h.col !== addressCol && /^(desejo|interessad|preferencia|escolha)/.test(h.norm))?.col;
     const ignoredHeirCol = headerCols.find(h => h.col !== addressCol && h.col !== wishCol && /^(herdeiro|posse|possuidor|titular|proprietario)/.test(h.norm))?.col;
     const conditionCol = headerCols.find(h => h.col !== addressCol && /^(condicao|estado|conservacao|status)/.test(h.norm))?.col;
     const occupancyCol = headerCols.find(h => h.col !== addressCol && /^ocupac/.test(h.norm))?.col;
     const depCol = headerCols.find(h => h.col !== addressCol && h.norm.includes('depreciacao'))?.col;
-    const imageCol = headerCols.find(h => /^(imagem|foto|link)/.test(h.norm))?.col;
+    const allSampleCols = new Set(headerCols.map(h => h.col));
+    for (const r of sampleRows) {
+      for (const col of byRow.get(r)?.keys() || []) allSampleCols.add(col);
+    }
+    const imageCol = headerCols.find(h => h.col !== addressCol && /^(imagem|imagens|foto|fotos|link)\b/.test(h.norm))?.col
+      || [...allSampleCols].find(col => {
+        if (col === addressCol || col === wishCol || col === ignoredHeirCol) return false;
+        const p = profileColumn(byRow, sampleRows, col, hyperlinks);
+        return p.nonEmpty > 0 && p.imagePlaceholders / p.nonEmpty >= 0.5;
+      });
 
     const usedCore = new Set([addressCol, wishCol, ignoredHeirCol, conditionCol, occupancyCol, depCol, imageCol].filter(Boolean));
-    const valueCandidates = headerCols.filter(h => !usedCore.has(h.col) && isAppraisalHeader(h.norm));
-    const valueCols = valueCandidates.slice(0, 3);
+    const mediaCol = headerCols.find(h => !usedCore.has(h.col) && (/^media\b|\bvalor\s+medio\b/.test(h.norm)))?.col;
+    if (mediaCol) usedCore.add(mediaCol);
+
+    const valueCols = headerCols.filter(h => !usedCore.has(h.col) && isAppraisalHeader(h.norm)).slice(0, 3);
     for (const vc of valueCols) usedCore.add(vc.col);
 
-    const mediaCol = headerCols.find(h => !usedCore.has(h.col) && h.norm.startsWith('media'))?.col;
-    if (mediaCol) usedCore.add(mediaCol);
+    // Fallback: detect real appraiser columns named after people/brokers (mostly large currency numbers >= 1000)
+    if (valueCols.length < 3) {
+      const numericCandidates = headerCols.filter(h => {
+        if (usedCore.has(h.col) || isExcludedFromNumericAppraisal(h.norm)) return false;
+        const p = profileColumn(byRow, sampleRows, h.col, hyperlinks);
+        return p.nonEmpty > 0 && p.largeNumericCount >= Math.max(1, Math.ceil(p.nonEmpty * 0.6));
+      });
+      for (const nc of numericCandidates) {
+        if (valueCols.length >= 3) break;
+        valueCols.push(nc);
+        usedCore.add(nc.col);
+      }
+      valueCols.sort((a, b) => a.colIndex - b.colIndex);
+    }
 
     const extraCols = headerCols.filter(h => !usedCore.has(h.col));
     const labels = [0, 1, 2].map(i => valueCols[i]?.label || ('Avaliação ' + (i + 1)));
 
     const heirs = [];
+    const seenHeirs = new Set();
+    if (headerRow >= 4) {
+      for (let i = 0; i < 12; i++) {
+        const val = text(table.get(column(i + 4) + '2'));
+        const norm = normalize(val);
+        if (!norm || seenHeirs.has(norm) || norm.startsWith('monte') || norm.startsWith('total') || norm.startsWith('cota')) continue;
+        if (i < 5) {
+          seenHeirs.add(norm);
+          heirs.push(val);
+        }
+      }
+    }
     const conditionOptions = conditionCol ? listValues(doc, conditionCol, headerRow + 1) : [];
-    const rowNumbers = [...byRow.keys()].filter(r => r > headerRow).sort((a, b) => a - b);
     const rows = new Map();
     const extraHeaders = new Set();
 
     for (const row of rowNumbers) {
       const rowCells = byRow.get(row);
       const address = text(rowCells?.get(addressCol));
-      const normAddr = normalize(address);
-      if (!address || normAddr === 'total' || normAddr.startsWith('total ') || normAddr.startsWith('monte-mor') || normAddr.startsWith('resumo')) continue;
+      if (!isValidAddressValue(address)) continue;
       const key = propertyKey(address);
       const wishRaw = wishCol ? rowCells?.get(wishCol) : '';
       const interests = wishCol ? resolveWishNames(parseWishTokens(wishRaw), heirs) : [];
@@ -841,5 +1027,5 @@ const Workbook = (() => {
     output.set('xl/workbook.xml', encoder.encode(serializer.serializeToString(bookCopy)));
     return zip(output);
   }
-  return {read, save, normalize, addressKey, parseNumeric};
+  return {read, save, normalize, addressKey, parseNumeric, isValidAddressValue, detectHeaderRow};
 })();

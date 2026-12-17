@@ -158,11 +158,13 @@ function makeModel(workbooks) {
       divergent
     ));
     const joinedAvg = averageOf(values);
-    const explicitAvg = proposals.find(item => Number.isFinite(item.originalAverage))?.originalAverage ?? null;
-    const firstBaseAvg = proposals.map(item => averageOf(item.values)).find(Number.isFinite) ?? null;
-    const preservedAverage = explicitAvg != null
-      ? explicitAvg
-      : (proposals.length > 1 ? firstBaseAvg : null);
+    const baseAvg = Number.isFinite(base.originalAverage) ? base.originalAverage : averageOf(base.values);
+    const firstAnyAvg = proposals
+      .map(item => Number.isFinite(item.originalAverage) ? item.originalAverage : averageOf(item.values))
+      .find(Number.isFinite) ?? null;
+    const preservedAverage = baseAvg != null
+      ? baseAvg
+      : (proposals.length > 1 ? firstAnyAvg : (Number.isFinite(base.originalAverage) ? base.originalAverage : null));
     const lockedAverage = preservedAverage != null && (joinedAvg == null || Math.abs(preservedAverage - joinedAvg) > 0.005)
       ? preservedAverage
       : null;
@@ -303,18 +305,7 @@ function calculate(model) {
 
 const names = typeof PropertyPhotos === 'undefined' ? [] : PropertyPhotos;
 function photoKey(value) {
-  return Workbook.normalize(value)
-    .replace(/\.(?:jpeg|jpg|png|webp)$/i, '')
-    .replaceAll('_', ' ')
-    .replace(/\bdeputado afranio ribeiro\b/g, 'afranio')
-    .replace(/\bjoaquim conrado (?:de )?lorena e sa\b/g, 'joaquim conrado')
-    .replace(/\bjoaquim timoteo (?:de )?lima\b/g, 'joaquim timoteo')
-    .replace(/\balto bom jesus\b/g, '')
-    .replace(/\bsebastiao a inacio\b/g, 'sebastiao inacio')
-    .replace(/\bs[\s_\/]*n[º°o]?\b[º°]?/g, ' semnumero ')
-    .replace(/\b(rua|r|travessa|de|da|do|das|dos|cel|n)\b/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+  return Workbook.addressKey ? Workbook.addressKey(value) : Workbook.normalize(value);
 }
 const catalog = new Map(names.map(name => [photoKey(name), name]));
 if (catalog.size !== names.length) throw Error('O catálogo contém duas fotos com o mesmo endereço.');
