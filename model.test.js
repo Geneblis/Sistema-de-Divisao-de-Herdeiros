@@ -81,10 +81,17 @@ test('InheritanceModel merges proposals, detects conflicts, classifies off-avera
   assert.equal(summary.counters.unassigned, 1);
   assert.equal(summary.counters.divergent, 1);
   assert.equal(summary.counters.unconditioned, 0);
-  assert.equal(summary.gross, 45000000);
-  assert.equal(summary.quota, 9000000);
+  // k1 merged averages: 150k + 160k = 310k; k2 merged averages: 300k + 300k = 600k -> gross = 910k (91000000 cents)
+  assert.equal(summary.gross, 91000000);
+  assert.equal(summary.quota, 18200000);
 
-  // Ana & Bruno are above average (135k vs 90k); Carla, Diego, Elena are below average (60k vs 90k)
+  // Cálculo por Escolha (only chosen k1 = 310k split between Ana & Bruno = 155k each; unassigned k2 = 0!)
+  assert.deepEqual(Array.from(summary.choiceTotals), [15500000, 15500000, 0, 0, 0]);
+  assert.equal(summary.choiceTotalSum, 31000000);
+  // Cálculo por herdeiro (with 1/5 division of unassigned k2 = 120k each): Ana & Bruno = 275k, others = 120k
+  assert.deepEqual(Array.from(summary.totals), [27500000, 27500000, 12000000, 12000000, 12000000]);
+
+  // Ana & Bruno are above average (275k vs 182k); Carla, Diego, Elena are below average (120k vs 182k)
   assert.deepEqual(Array.from(summary.balanceStates), ['above', 'above', 'below', 'below', 'below']);
   assert.equal(summary.offAverageCount, 5);
   assert.equal(summary.statusBreakdown.disputed.count, 1);
@@ -112,7 +119,7 @@ test('InheritanceModel merges proposals, detects conflicts, classifies off-avera
   const missingEntry = withMissingCond.conditionBreakdown[withMissingCond.conditionBreakdown.length - 1];
   assert.equal(missingEntry.key, 'sem-condicao');
   assert.equal(missingEntry.count, 1);
-  assert.equal(missingEntry.net, 30000000);
+  assert.equal(missingEntry.net, 60000000);
 
   // Resolving valuation divergence clears the warning
   InheritanceModel.assign(merged, 'k1', 210000, 'values', 1);
@@ -369,7 +376,7 @@ test('Workbook.detectHeaderRow ignores title rows and Imóvel/Imagem link column
   assert.equal(detected.addressCol, 'D');
 });
 
-test('Matching addresses join filled appraisals without altering original Média, ignore Herdeiro, stay coherent on conflicts, and unlock Média on manual edit', () => {
+test('Matching addresses always sum ONLY Avaliação Média (X1 + X2), keep individual appraisals un-summed, and unlock on manual edit', () => {
   const { InheritanceModel } = loadModel();
 
   const makeRow = (key, row, address, incumbent, interests, values, originalAverage, extraOccurrences) => ({
@@ -389,10 +396,8 @@ test('Matching addresses join filled appraisals without altering original Média
     extraOccurrences,
   });
 
-  // File 1 has explicit originalAverage = 300000 on Rua Cel. Cornélio Soares, 195
-  // AND an intra-sheet duplicate on Rua Afrânio Godoy, 559 without originalAverage (base avg = 400000)
-  // AND a fully valued property on Rua Enock Inácio de Oliveira, 482 without cached H (base avg = 500000)
-  const intraDup = makeRow('dup2', 8, 'R. Afranio Godoy, nº 559', 'Ignorar 2', ['Bruno'], [null, 500000, null], null);
+  // Two 50% occurrences in the same sheet (X1 = 150k, X2 = 175k -> summed Avaliação Média = 325k)
+  const intraDup = makeRow('dup2', 8, 'R. Afranio Godoy, nº 559', 'Ignorar 2', ['Bruno'], [null, 200000, null], 175000);
   const book1 = {
     sheets: [{
       source: 'Planilha-1.xlsx',
@@ -401,14 +406,15 @@ test('Matching addresses join filled appraisals without altering original Média
       conditions: ['Bom'],
       rows: new Map([
         ['a1', makeRow('a1', 6, 'Rua Cel. Cornélio Soares, 195', 'Ignorar Herdeiro A', ['Ana'], [300000, null, null], 300000)],
-        ['a2', makeRow('a2', 7, 'Rua Afrânio Godoy, 559', 'Ignorar 1', ['Ana'], [400000, null, null], null, [intraDup])],
-        ['a3', makeRow('a3', 9, 'Rua Enock Inácio de Oliveira, 482', '', ['Ana'], [510000, 495000, 495000], null)],
+        ['a2', makeRow('a2', 7, 'Rua Afrânio Godoy, 559', 'Ignorar 1', ['Ana'], [150000, null, null], 150000, [intraDup])],
+        ['a3', makeRow('a3', 9, 'Rua Enock Inácio de Oliveira, 482', '', [], [510000, 495000, 495000], 500000)],
       ]),
     }],
   };
 
-  // File 2 matches Rua Cel. Cornélio Soares, 195 via abbreviation + accent + nº, adding slots 2 & 3
-  // AND has conflicting values + different originalAverage on Rua Enock Inácio de Oliveira, 482
+  // Cross-file matching addresses sum ONLY Avaliação Média:
+  // Rua Cel. Cornélio Soares, 195: 300k + 375k = 675k
+  // Rua Enock Inácio de Oliveira, 482: 500k + 287740 = 787740
   const book2 = {
     sheets: [{
       source: 'Planilha-2.xlsx',
@@ -417,7 +423,7 @@ test('Matching addresses join filled appraisals without altering original Média
       conditions: ['Bom'],
       rows: new Map([
         ['b1', makeRow('b1', 6, 'R. Coronel Cornelio Soares, nº 195', 'Ignorar Herdeiro B', ['Bruno'], [null, 360000, 390000], 375000)],
-        ['b3', makeRow('b3', 7, 'Rua Enock Inácio de Oliveira, 482', '', ['Bruno'], [280000, 290000, 293220], 287740)],
+        ['b3', makeRow('b3', 7, 'Rua Enock Inácio de Oliveira, 482', '', [], [280000, 290000, 293220], 287740)],
       ]),
     }],
   };
@@ -425,34 +431,42 @@ test('Matching addresses join filled appraisals without altering original Média
   const merged = InheritanceModel.makeModel([book1, book2]);
   assert.equal(merged.rows.length, 3);
 
-  // Cross-file merge: joined all 3 appraisals, unioned Desejo, ignored Herdeiro, preserved original Média (300k, NOT 350k!)
+  // Cross-file merge: joined appraisals (NOT summed), unioned Desejo, ignored Herdeiro, summed Avaliação Média (300k + 375k = 675k)
   const p1 = merged.rows[0];
   assert.equal(p1.incumbent, '');
   assert.deepEqual(Array.from(p1.interests), ['Ana', 'Bruno']);
   assert.deepEqual(Array.from(p1.values), [300000, 360000, 390000]);
-  assert.equal(p1.lockedAverage, 300000);
+  assert.equal(p1.lockedAverage, 675000);
+  assert.deepEqual(Array.from(p1.summedAverages), [300000, 375000]);
 
-  // Intra-sheet merge without cached Média: joined [400k, 500k, null], preserved base Média (400k, NOT 450k!)
+  // Intra-sheet 50% + 50% merge: summed Avaliação Média = 150k + 175k = 325k
   const p2 = merged.rows[1];
   assert.equal(p2.incumbent, '');
   assert.deepEqual(Array.from(p2.interests), ['Ana', 'Bruno']);
-  assert.deepEqual(Array.from(p2.values), [400000, 500000, null]);
-  assert.equal(p2.lockedAverage, 400000);
+  assert.deepEqual(Array.from(p2.values), [150000, 200000, null]);
+  assert.equal(p2.lockedAverage, 325000);
+  assert.deepEqual(Array.from(p2.summedAverages), [150000, 175000]);
 
-  // Conflicting valuations stay coherent: base values [510k, 495k, 495k] keep base avg 500k (NOT hijacked by book2's 287.740!)
+  // Cross-file merge on unassigned property: summed Avaliação Média = 500k + 287.740 = 787.740
   const p3 = merged.rows[2];
   assert.deepEqual(Array.from(p3.values), [510000, 495000, 495000]);
-  assert.equal(p3.lockedAverage, null);
+  assert.equal(p3.lockedAverage, 787740);
 
   const summary = InheritanceModel.calculate(merged);
-  assert.equal(summary.properties.get(p1.key).gross, 30000000);
-  assert.equal(summary.properties.get(p2.key).gross, 40000000);
-  assert.equal(summary.properties.get(p3.key).gross, 50000000);
-  assert.equal(summary.gross, 120000000);
+  assert.equal(summary.properties.get(p1.key).gross, 67500000);
+  assert.equal(summary.properties.get(p2.key).gross, 32500000);
+  assert.equal(summary.properties.get(p3.key).gross, 78774000);
+  assert.equal(summary.gross, 178774000);
+
+  // Choice-only totals exclude unassigned p3 (only p1 + p2 = 1.000.000 split 50/50 -> 500k each)
+  assert.deepEqual(Array.from(summary.choiceTotals), [50000000, 50000000]);
+  // Full 1/N totals include 1/2 of unassigned p3 (393.870 each -> 893.870 each)
+  assert.deepEqual(Array.from(summary.totals), [89387000, 89387000]);
 
   // Manually editing an appraisal value unlocks lockedAverage and recalculates arithmetic mean live
   InheritanceModel.assign(merged, p1.key, 330000, 'values', 0);
   assert.equal(p1.lockedAverage, null);
+  assert.equal(p1.summedAverages, null);
   const afterEdit = InheritanceModel.calculate(merged);
   // (330000 + 360000 + 390000) / 3 = 360000 -> 36000000 cents
   assert.equal(afterEdit.properties.get(p1.key).gross, 36000000);

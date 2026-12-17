@@ -35,6 +35,11 @@
 
   --focus: #1b5e9c;
 
+  --choice-blue: #2563a6;
+  --choice-blue-dark: #1a4b82;
+  --heir-green: #1e6b4b;
+  --heir-green-bar: #237a56;
+
   /* Refined 5-heir archival ink washes */
   --col1: #e4e9ee;
   --col1-ink: #22303e;
@@ -99,6 +104,8 @@ h1, h2, h3, p { margin: 0; }
 
 .val-danger { color: var(--danger); }
 .val-ok { color: var(--accent); }
+.val-choice { color: var(--choice-blue-dark); }
+.val-heir-green { color: var(--heir-green); }
 
 .page {
   width: min(1420px, 100% - 2.5rem);
@@ -511,10 +518,19 @@ body.has-inventory .file-item-name { max-width: 18rem; }
 .heir-count { font-size: 0.73rem; color: var(--ink-muted); white-space: nowrap; }
 .heir-total { font-size: 1.02rem; font-weight: 600; white-space: nowrap; letter-spacing: -0.02em; }
 
+.panel-subtitle-green {
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--heir-green);
+}
+
 .heir-bar-svg { display: block; width: 100%; height: 12px; }
 .bar-track { fill: #e9eee9; }
 .bar-ok { fill: var(--accent); }
 .bar-off { fill: var(--danger-bar); }
+.bar-choice { fill: var(--choice-blue); }
+.bar-heir-green { fill: var(--heir-green-bar); }
 .bar-quota-line { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2.5 2; }
 
 .heir-delta { font-size: 0.72rem; font-weight: 600; white-space: nowrap; }

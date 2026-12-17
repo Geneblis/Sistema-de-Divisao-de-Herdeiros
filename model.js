@@ -158,16 +158,21 @@ function makeModel(workbooks) {
       divergent
     ));
     const joinedAvg = averageOf(values);
-    const baseAvg = Number.isFinite(base.originalAverage) ? base.originalAverage : averageOf(base.values);
-    const firstAnyAvg = proposals
-      .map(item => Number.isFinite(item.originalAverage) ? item.originalAverage : averageOf(item.values))
-      .find(Number.isFinite) ?? null;
-    const preservedAverage = baseAvg != null
-      ? baseAvg
-      : (proposals.length > 1 ? firstAnyAvg : (Number.isFinite(base.originalAverage) ? base.originalAverage : null));
-    const lockedAverage = preservedAverage != null && (joinedAvg == null || Math.abs(preservedAverage - joinedAvg) > 0.005)
-      ? preservedAverage
-      : null;
+    const proposalAvg = item => (
+      Number.isFinite(item.originalAverage) ? item.originalAverage : averageOf(item.values)
+    );
+    const mergedAverages = proposals.map(proposalAvg).filter(Number.isFinite);
+    let lockedAverage = null;
+    let summedAverages = null;
+    if (proposals.length > 1 && mergedAverages.length >= 2) {
+      lockedAverage = mergedAverages.reduce((a, b) => a + b, 0);
+      summedAverages = mergedAverages;
+    } else if (mergedAverages.length === 1) {
+      const singleAvg = mergedAverages[0];
+      if (joinedAvg == null || Math.abs(singleAvg - joinedAvg) > 0.005) {
+        lockedAverage = singleAvg;
+      }
+    }
 
     const condition = choose(proposals.map(item => item.condition), 'Condição', base.condition || '', divergent);
     const depreciation = choose(proposals.map(item => item.depreciation), 'Depreciação', base.depreciation ?? null, divergent);
@@ -205,6 +210,7 @@ function makeModel(workbooks) {
       interests,
       values,
       lockedAverage,
+      summedAverages,
       condition,
       depreciation,
       occupancy,
@@ -236,6 +242,7 @@ function calculate(model) {
   let gross = 0;
   let net = 0;
   const totals = model.heirs.map(() => 0);
+  const choiceTotals = model.heirs.map(() => 0);
   const counts = model.heirs.map(() => 0);
   const properties = new Map();
   const counters = {all:model.rows.length, disputed:0, unassigned:0, divergent:0, unconditioned:0};
@@ -281,15 +288,22 @@ function calculate(model) {
       totals[index] += amount;
       return amount;
     });
+    const choiceParts = model.heirs.map((_, index) => {
+      const amount = count ? parts[index] : 0;
+      choiceTotals[index] += amount;
+      return amount;
+    });
     gross += grossValue ?? 0;
     net += liquid ?? 0;
-    properties.set(property.key, {gross:grossValue, net:liquid, count, status, statusLabel, parts});
+    properties.set(property.key, {gross:grossValue, net:liquid, count, status, statusLabel, parts, choiceParts});
   }
   const quota = net / model.heirs.length;
   const grossQuota = gross / model.heirs.length;
   const balances = totals.map(total => total - quota);
   const balanceStates = balances.map(balance => classifyBalance(balance));
   const offAverageCount = balanceStates.filter(state => state !== 'balanced').length;
+  const choiceTotalSum = choiceTotals.reduce((a, b) => a + b, 0);
+  const choiceBalances = choiceTotals.map(total => total - quota);
   const filledConditions = [...conditionMap.values()]
     .sort((a,b) => b.net - a.net || b.count - a.count)
     .map(item => ({...item, share: net > 0 ? item.net / net : 0}));
@@ -298,8 +312,8 @@ function calculate(model) {
     {...unconditionedEntry, share: net > 0 ? unconditionedEntry.net / net : 0}
   ];
   return {
-    gross, net, quota, grossQuota, totals, counts, counters, balances,
-    balanceStates, offAverageCount, statusBreakdown, conditionBreakdown, properties
+    gross, net, quota, grossQuota, totals, choiceTotals, choiceTotalSum, choiceBalances,
+    counts, counters, balances, balanceStates, offAverageCount, statusBreakdown, conditionBreakdown, properties
   };
 }
 
@@ -325,6 +339,7 @@ function assign(model, key, value, field, index) {
   if (field === 'values') {
     property.values[index] = value;
     property.lockedAverage = null;
+    property.summedAverages = null;
   } else {
     property[field] = value;
   }

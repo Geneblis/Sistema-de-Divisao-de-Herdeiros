@@ -642,7 +642,7 @@ const Workbook = (() => {
       });
 
     const usedCore = new Set([addressCol, wishCol, ignoredHeirCol, conditionCol, occupancyCol, depCol, imageCol].filter(Boolean));
-    const mediaCol = headerCols.find(h => !usedCore.has(h.col) && (/^media\b|\bvalor\s+medio\b/.test(h.norm)))?.col;
+    const mediaCol = headerCols.find(h => !usedCore.has(h.col) && !h.norm.includes('cota') && (/\bmedia\b|\bvalor\s+medio\b/.test(h.norm)))?.col;
     if (mediaCol) usedCore.add(mediaCol);
 
     const valueCols = headerCols.filter(h => !usedCore.has(h.col) && isAppraisalHeader(h.norm)).slice(0, 3);
@@ -779,7 +779,7 @@ const Workbook = (() => {
 
       const isStandard = normalize(table.get('B5')) === 'desejo'
         && normalize(table.get('D5')) === 'endereco'
-        && normalize(table.get('H5')).startsWith('media');
+        && /\bmedia\b/.test(normalize(table.get('H5')));
 
       const parsed = isStandard
         ? buildStandardSheet(doc, path, table, styles, percentages, hyperlinks, file.name, sheetName, multiSheet, keepTemplate && !keptTemplate)

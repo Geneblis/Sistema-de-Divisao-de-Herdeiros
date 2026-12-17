@@ -299,7 +299,33 @@ const InheritanceView = (() => {
       parcels.append(detailLine(property.address + ' · ' + reason, money(part)));
     }
     if (!hasParcels) parcels.append(make('p', 'Nenhuma parcela atribuída no momento.'));
-    showDetails('Cálculo de ' + name, [box, parcels]);
+    showDetails('Cálculo por herdeiro · ' + name, [box, parcels]);
+  }
+
+  function openChoiceBreakdown(heirIndex) {
+    if (!activeModel || !activeGetSummary) return;
+    const summary = activeGetSummary();
+    const name = activeModel.heirs[heirIndex];
+    const total = summary.choiceTotals[heirIndex];
+    const balance = summary.choiceBalances[heirIndex];
+    const box = make('div', null, 'detail-values');
+    box.append(
+      detailLine('Total escolhido por ' + name, money(total)),
+      detailLine('Cota média igualitária (1/' + activeModel.heirs.length + ')', money(summary.quota)),
+      detailLine('Diferença para a cota média', signedMoney(balance))
+    );
+    const parcels = make('div', null, 'detail-values');
+    let hasParcels = false;
+    for (const property of activeModel.rows) {
+      const calc = summary.properties.get(property.key);
+      const part = calc.choiceParts[heirIndex];
+      if (!part) continue;
+      hasParcels = true;
+      const reason = calc.count > 1 ? 'em disputa (÷ ' + calc.count + ')' : 'exclusivo';
+      parcels.append(detailLine(property.address + ' · ' + reason, money(part)));
+    }
+    if (!hasParcels) parcels.append(make('p', 'Nenhum imóvel escolhido por ' + name + ' no momento.'));
+    showDetails('Cálculo por Escolha · ' + name, [box, parcels]);
   }
 
   byId('metric-gross')?.addEventListener('click', () => {
@@ -537,8 +563,11 @@ const InheritanceView = (() => {
 
     renderCurrentDetails = () => {
       const current = calculation();
+      const avgLabel = property.summedAverages
+        ? 'Avaliação média somada (' + property.summedAverages.length + ' registros)'
+        : (Number.isFinite(property.lockedAverage) ? 'Avaliação média da planilha' : 'Média das avaliações');
       valueBox.replaceChildren(
-        detailLine(Number.isFinite(property.lockedAverage) ? 'Média mantida da planilha' : 'Média das avaliações', money(current.gross)),
+        detailLine(avgLabel, money(current.gross)),
         detailLine('Desconto por depreciação', money(current.gross == null ? null : Math.round(current.gross) - current.net)),
         detailLine('Valor líquido', money(current.net)),
         ...current.parts.flatMap((amount,index) => amount ? [detailLine('Parcela · ' + current.people[index], money(amount))] : [])
@@ -550,9 +579,79 @@ const InheritanceView = (() => {
     showDetails(property.address, sections, hasDiff);
   }
 
+  function renderChoiceChart(model, summary) {
+    const container = byId('choice-chart');
+    if (!container) return;
+    const divisorEl = byId('choice-divisor-label');
+    if (divisorEl) divisorEl.textContent = String(model.heirs.length);
+    const totalEl = byId('choice-total-label');
+    if (totalEl) totalEl.textContent = money(summary.choiceTotalSum);
+    const quotaEl = byId('choice-quota-label');
+    if (quotaEl) quotaEl.textContent = money(summary.quota);
+
+    const maxVal = Math.max(summary.quota * 1.15, ...summary.choiceTotals, 1);
+    const quotaPct = Math.min(96, Math.max(4, (summary.quota / maxVal) * 100));
+
+    const fragment = document.createDocumentFragment();
+    model.heirs.forEach((name, index) => {
+      const total = summary.choiceTotals[index];
+      const balance = summary.choiceBalances[index];
+      const barPct = Math.min(100, Math.max(0, (total / maxVal) * 100));
+      const sharePct = summary.choiceTotalSum > 0 ? (total / summary.choiceTotalSum) * 100 : 0;
+
+      const card = make('button', null, 'heir-card heir-card-choice');
+      card.type = 'button';
+      card.setAttribute('aria-label', 'Ver imóveis escolhidos por ' + name + ': ' + money(total));
+      card.addEventListener('click', () => openChoiceBreakdown(index));
+
+      const top = node('div', null, 'heir-card-top', card);
+      const identity = node('div', null, 'heir-identity', top);
+      node('span', null, 'heir-swatch tone' + (index % 5), identity);
+      node('span', name, 'heir-name', identity);
+      node('span', summary.counts[index] + (summary.counts[index] === 1 ? ' escolha' : ' escolhas'), 'heir-count mono', top);
+
+      node('span', money(total), 'heir-total mono val-choice', card);
+
+      const svg = svgEl('svg', {
+        class: 'heir-bar-svg',
+        viewBox: '0 0 220 12',
+        preserveAspectRatio: 'none',
+        'aria-hidden': 'true'
+      });
+      svg.append(svgEl('rect', {x: 0, y: 2.5, width: 220, height: 7, rx: 2, class: 'bar-track'}));
+      const fillWidth = Math.max(total > 0 ? 3 : 0, (barPct / 100) * 220);
+      svg.append(svgEl('rect', {
+        x: 0,
+        y: 2.5,
+        width: fillWidth.toFixed(1),
+        height: 7,
+        rx: 2,
+        class: 'bar-fill bar-choice'
+      }));
+      const qx = ((quotaPct / 100) * 220).toFixed(1);
+      svg.append(svgEl('line', {x1: qx, y1: 0, x2: qx, y2: 12, class: 'bar-quota-line'}));
+      card.append(svg);
+
+      const bottom = node('div', null, 'heir-card-bottom', card);
+      const deltaLabel = total === 0
+        ? 'Sem escolhas'
+        : signedMoney(balance) + ' vs cota';
+      node('span', deltaLabel, 'heir-delta mono val-choice', bottom);
+      node('span', percentFormatter.format(sharePct) + '%', 'heir-share mono', bottom);
+
+      fragment.append(card);
+    });
+
+    container.replaceChildren(fragment);
+  }
+
   function renderHeirChart(model, summary) {
     const container = byId('heir-chart');
     if (!container) return;
+    const divLabel = byId('heir-divisor-label');
+    if (divLabel) divLabel.textContent = String(model.heirs.length);
+    const divCaption = byId('heir-divisor-caption');
+    if (divCaption) divCaption.textContent = String(model.heirs.length);
     byId('rail-quota-label').textContent = money(summary.quota);
     const maxVal = Math.max(summary.quota * 1.15, ...summary.totals, 1);
     const quotaPct = Math.min(96, Math.max(4, (summary.quota / maxVal) * 100));
@@ -566,7 +665,7 @@ const InheritanceView = (() => {
       const barPct = Math.min(100, Math.max(0, (total / maxVal) * 100));
       const sharePct = summary.net > 0 ? (total / summary.net) * 100 : 0;
 
-      const card = make('button', null, 'heir-card' + (isOff ? ' is-off-average' : ' is-balanced'));
+      const card = make('button', null, 'heir-card heir-card-division' + (isOff ? ' is-off-average' : ' is-balanced'));
       card.type = 'button';
       card.setAttribute('aria-label', 'Ver detalhes do cálculo de ' + name + ': ' + money(total));
       card.addEventListener('click', () => openHeirBreakdown(index));
@@ -577,7 +676,7 @@ const InheritanceView = (() => {
       node('span', name, 'heir-name', identity);
       node('span', summary.counts[index] + (summary.counts[index] === 1 ? ' bem' : ' bens'), 'heir-count mono', top);
 
-      const amount = node('span', money(total), 'heir-total mono ' + (isOff ? 'val-danger' : 'val-ok'), card);
+      const amount = node('span', money(total), 'heir-total mono val-heir-green', card);
       amount.dataset.balanceState = state;
 
       const svg = svgEl('svg', {
@@ -594,7 +693,7 @@ const InheritanceView = (() => {
         width: fillWidth.toFixed(1),
         height: 7,
         rx: 2,
-        class: 'bar-fill ' + (isOff ? 'bar-off' : 'bar-ok')
+        class: 'bar-fill bar-heir-green'
       }));
       const qx = ((quotaPct / 100) * 220).toFixed(1);
       svg.append(svgEl('line', {x1: qx, y1: 0, x2: qx, y2: 12, class: 'bar-quota-line'}));
@@ -606,7 +705,7 @@ const InheritanceView = (() => {
         : state === 'above'
           ? signedMoney(balance) + ' · Acima'
           : 'Na média';
-      node('span', deltaLabel, 'heir-delta mono ' + (isOff ? 'val-danger' : 'val-ok'), bottom);
+      node('span', deltaLabel, 'heir-delta mono ' + (isOff ? 'val-danger' : 'val-heir-green'), bottom);
       node('span', percentFormatter.format(sharePct) + '%', 'heir-share mono', bottom);
 
       fragment.append(card);
@@ -929,10 +1028,14 @@ const InheritanceView = (() => {
       const average = action('—', 'calc-button mono', () => {
         const values = property.values.filter(Number.isFinite);
         let explanation;
-        if (Number.isFinite(property.lockedAverage)) {
+        if (property.summedAverages?.length) {
+          explanation = 'Soma da coluna Avaliação Média (' + property.summedAverages.length + ' registros do mesmo endereço): '
+            + property.summedAverages.map(v => money(v * 100)).join(' + ') + ' = ' + money(current().gross)
+            + '. Ao editar qualquer avaliação na tabela, a média passa a ser recalculada.';
+        } else if (Number.isFinite(property.lockedAverage)) {
           const joinedList = values.length ? values.map(v => money(v * 100)).join(' · ') : 'nenhuma';
-          explanation = 'Média original da planilha mantida sem alteração: ' + money(current().gross)
-            + '. Avaliações reunidas: ' + joinedList
+          explanation = 'Avaliação média da planilha: ' + money(current().gross)
+            + '. Avaliações individuais: ' + joinedList
             + '. Ao editar qualquer avaliação na tabela, a média passa a ser recalculada.';
         } else {
           explanation = !values.length
@@ -1062,8 +1165,10 @@ const InheritanceView = (() => {
       }
 
       view.average.textContent = money(item.gross);
-      if (Number.isFinite(property.lockedAverage)) {
-        view.average.title = 'Média original da planilha mantida sem alteração (clique para detalhes)';
+      if (property.summedAverages?.length) {
+        view.average.title = 'Avaliação média somada: ' + property.summedAverages.map(v => money(v * 100)).join(' + ');
+      } else if (Number.isFinite(property.lockedAverage)) {
+        view.average.title = 'Avaliação média da planilha (clique para detalhes)';
       } else {
         view.average.removeAttribute('title');
       }
@@ -1124,7 +1229,8 @@ const InheritanceView = (() => {
     byId('distribution-note').textContent = 'Sem interessados: divide entre todos · Em disputa: divide entre os interessados.'
       + (counters.divergent ? ' Conflitos ocorrem quando duas planilhas trazem valores diferentes para o mesmo imóvel.' : '');
 
-    // Live-update top-of-page heir calculations and all 3 visual charts
+    // Live-update Cálculo por Escolha (blue, top), Cálculo por herdeiro (green, above inventory) and all 3 visual charts
+    renderChoiceChart(model, summary);
     renderHeirChart(model, summary);
     renderDeviationChart(model, summary);
     renderStatusChart(summary);

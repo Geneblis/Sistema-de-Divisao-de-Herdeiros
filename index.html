@@ -60,17 +60,17 @@
     <p class="message" id="message" role="status" hidden></p>
 
     <section id="results" class="results" aria-labelledby="inventory-title" hidden>
-      <!-- TOP OVERVIEW LIST: Heir Calculations + All Visual Charts (Strictly ABOVE Monte-mor) -->
-      <div id="analytics-panel" class="top-overview" aria-label="Cálculos dos herdeiros e gráficos">
-        <!-- 1. Cálculo por herdeiro -->
-        <section class="overview-panel" aria-labelledby="heirs-calc-title">
+      <!-- TOP OVERVIEW LIST: Cálculo por Escolha + All Visual Charts (Strictly ABOVE Monte-mor) -->
+      <div id="analytics-panel" class="top-overview" aria-label="Cálculo por escolha e gráficos">
+        <!-- 1. Cálculo por Escolha (apenas valores escolhidos em Desejo · barras azuis) -->
+        <section class="overview-panel" aria-labelledby="choice-calc-title">
           <div class="panel-header">
             <div>
-              <h2 id="heirs-calc-title">Cálculo por herdeiro</h2>
-              <p class="panel-caption">Em vermelho quem está abaixo ou acima da média (<span id="rail-quota-label" class="mono">—</span>). Clique em um herdeiro para ver as parcelas.</p>
+              <h2 id="choice-calc-title">Cálculo por Escolha</h2>
+              <p class="panel-caption">Soma apenas os imóveis escolhidos em <strong>Desejo</strong> (sem divisão 1/<span id="choice-divisor-label">5</span> dos imóveis sem interessados). Total escolhido: <span id="choice-total-label" class="mono">—</span> · Cota média: <span id="choice-quota-label" class="mono">—</span>. Clique em um herdeiro para ver as escolhas.</p>
             </div>
           </div>
-          <div id="heir-chart" class="heir-chart" aria-label="Comparação do total de cada herdeiro com a média"></div>
+          <div id="choice-chart" class="heir-chart heir-chart-choice" aria-label="Cálculo por escolha de cada herdeiro"></div>
         </section>
 
         <!-- 2. Desvio em relação à média | Situação da partilha | Patrimônio por condição -->
@@ -126,6 +126,17 @@
           <span id="metric-balance-status" class="metric-subtext">—</span>
         </div>
       </div>
+
+      <!-- Cálculo por herdeiro (com divisão 1/N · barras verdes · acima do inventário) -->
+      <section class="overview-panel heir-calc-above-inventory" aria-labelledby="heirs-calc-title">
+        <div class="panel-header">
+          <div>
+            <h2 id="heirs-calc-title">Cálculo por herdeiro <span class="panel-subtitle-green">· divisão 1/<span id="heir-divisor-label">5</span></span></h2>
+            <p class="panel-caption">Inclui os imóveis escolhidos mais a divisão 1/<span id="heir-divisor-caption">5</span> dos imóveis sem interessados (cota média: <span id="rail-quota-label" class="mono">—</span>). Clique em um herdeiro para ver as parcelas.</p>
+          </div>
+        </div>
+        <div id="heir-chart" class="heir-chart heir-chart-division" aria-label="Comparação do total de cada herdeiro com a divisão 1/5"></div>
+      </section>
 
       <!-- Full-Width Row-by-Row Inventory -->
       <div class="inventory-section">
