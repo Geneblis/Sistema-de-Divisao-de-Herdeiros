@@ -484,7 +484,8 @@ test('buildProposalDiffs computes side-by-side deltas, conflicts, and complement
       labels: ['Imobiliária A', 'Imobiliária B', 'Laudo'],
       conditions: ['Excelente', 'Bom', 'Regular', 'Ruim'],
       rows: new Map([
-        ['k1', makeRow('k1', 'Rua Cel. Cornélio Soares, 195', ['Ana'], [310000, 325000, null], 'Bom', { Observacao: 'Frente norte' })],
+        ['k1', makeRow('k1', 'Rua Cel. Cornélio Soares, 195', ['Ana'], [310000, 325000, null], 'Bom', { Observacao: 'Frente norte', Bairro: 'Centro' })],
+        ['k3', makeRow('k3', 'Rua Afrânio Godoy, 559', ['Ana'], [420000, 445000, 430000], 'Bom', { Bairro: 'Centro' })],
       ]),
     }],
   };
@@ -495,42 +496,52 @@ test('buildProposalDiffs computes side-by-side deltas, conflicts, and complement
       labels: ['Imobiliária A', 'Imobiliária B', 'Laudo'],
       conditions: ['Excelente', 'Bom', 'Regular', 'Ruim'],
       rows: new Map([
-        ['k2', makeRow('k2', 'R. Coronel Cornelio Soares, nº 195', ['Bruno'], [310000, 340000, 315000], 'Regular', { Observacao: 'Reformado' })],
+        ['k2', makeRow('k2', 'R. Coronel Cornelio Soares, nº 195', ['Bruno'], [310000, 340000, 315000], 'Regular', { Observacao: 'Reformado', Bairro: 'Centro' })],
+        ['k4', makeRow('k4', 'R. Afranio Godoy, 559', ['Bruno'], [420000, 445000, 430000], 'Bom', { Bairro: 'Centro' })],
       ]),
     }],
   };
 
   const model = InheritanceModel.makeModel([bookA, bookB]);
-  assert.equal(model.rows.length, 1);
-  const prop = model.rows[0];
-  const diff = InheritanceModel.buildProposalDiffs(model, prop);
+  assert.equal(model.rows.length, 2);
 
-  assert.equal(diff.sources.length, 2);
-  assert.equal(diff.sources[0].label, 'Planilha-Ana.xlsx');
-  assert.equal(diff.sources[1].label, 'Planilha-Bruno.xlsx');
+  // Property 1: identical fields (Imobiliária A, Bairro), address spelling, and Desejo are omitted
+  const prop1 = model.rows[0];
+  const diff1 = InheritanceModel.buildProposalDiffs(model, prop1);
 
-  const slot0 = diff.fields.find(f => f.id === 'value-0');
-  assert.equal(slot0.isConflict, false);
-  assert.equal(slot0.summary, 'Igual');
+  assert.equal(diff1.sources.length, 2);
+  assert.equal(diff1.sources[0].label, 'Planilha-Ana.xlsx');
+  assert.equal(diff1.sources[1].label, 'Planilha-Bruno.xlsx');
+  assert.equal(diff1.fields.find(f => f.id === 'address'), undefined);
+  assert.equal(diff1.fields.find(f => f.id === 'interests'), undefined);
+  assert.equal(diff1.fields.find(f => f.id === 'value-0'), undefined);
+  assert.equal(diff1.fields.find(f => f.id === 'extra-Bairro'), undefined);
 
-  const slot1 = diff.fields.find(f => f.id === 'value-1');
+  const slot1 = diff1.fields.find(f => f.id === 'value-1');
   assert.equal(slot1.isConflict, true);
   assert.equal(slot1.delta, 15000);
   assert.deepEqual(Array.from(slot1.values), [325000, 340000]);
 
-  const slot2 = diff.fields.find(f => f.id === 'value-2');
+  const slot2 = diff1.fields.find(f => f.id === 'value-2');
   assert.equal(slot2.isConflict, false);
   assert.equal(slot2.isDiff, true);
   assert.equal(slot2.summary, 'Complementar');
 
-  const condField = diff.fields.find(f => f.id === 'condition');
+  const condField = diff1.fields.find(f => f.id === 'condition');
   assert.equal(condField.isConflict, true);
   assert.equal(condField.summary, 'Bom ≠ Regular');
 
-  const extraField = diff.fields.find(f => f.id === 'extra-Observacao');
+  const extraField = diff1.fields.find(f => f.id === 'extra-Observacao');
   assert.equal(extraField.isConflict, true);
   assert.deepEqual(Array.from(extraField.values), ['Frente norte', 'Reformado']);
 
-  assert.equal(diff.conflictCount, 3);
+  assert.equal(diff1.conflictCount, 3);
+
+  // Property 2: identical values + only Desejo differs -> 0 diff fields, both heirs still joined in Desejo
+  const prop2 = model.rows[1];
+  assert.deepEqual(Array.from(prop2.interests), ['Ana', 'Bruno']);
+  const diff2 = InheritanceModel.buildProposalDiffs(model, prop2);
+  assert.equal(diff2.fields.length, 0);
+  assert.equal(diff2.conflictCount, 0);
 });
 

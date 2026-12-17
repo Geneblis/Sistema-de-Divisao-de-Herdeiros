@@ -381,7 +381,7 @@ const InheritanceView = (() => {
   function buildHorizontalComparison(property, onApply) {
     if (!activeModel) return null;
     const diff = InheritanceModel.buildProposalDiffs(activeModel, property);
-    if (diff.sources.length < 2) return null;
+    if (diff.sources.length < 2 || !diff.fields.length) return null;
 
     const section = make('section', null, 'compare-section');
     const headRow = make('div', null, 'compare-head');
@@ -516,10 +516,11 @@ const InheritanceView = (() => {
     const depreciation = node('label','Depreciação (%)',null,grid);
     depreciation.append(numberField(property.depreciation,'Depreciação (%)',100,value => edit('depreciation',value)));
     const valueBox = make('div',null,'detail-values');
-    const hasMerged = (property.proposals?.length || 0) > 1;
-    const sections = focusComparison || property.divergent.length > 0
+    const hasDiff = (property.proposals?.length || 0) > 1
+      && InheritanceModel.buildProposalDiffs(activeModel, property).fields.length > 0;
+    const sections = hasDiff && (focusComparison || property.divergent.length > 0)
       ? [compareContainer, valueBox, grid]
-      : [grid, valueBox, compareContainer];
+      : (hasDiff ? [grid, valueBox, compareContainer] : [grid, valueBox]);
 
     const extraEntries = Object.entries(property.extraFields || {});
     if (extraEntries.length || (property.sources && property.sources.length)) {
@@ -542,11 +543,11 @@ const InheritanceView = (() => {
         detailLine('Valor líquido', money(current.net)),
         ...current.parts.flatMap((amount,index) => amount ? [detailLine('Parcela · ' + current.people[index], money(amount))] : [])
       );
-      if (hasMerged) renderComparison();
+      if (hasDiff) renderComparison();
     };
     activeKey = property.key;
     renderCurrentDetails();
-    showDetails(property.address, sections, hasMerged);
+    showDetails(property.address, sections, hasDiff);
   }
 
   function renderHeirChart(model, summary) {
@@ -890,13 +891,16 @@ const InheritanceView = (() => {
       missingCond.hidden = true;
       const occNote = node('span', null, 'row-occ', meta);
       const extraCount = Object.keys(property.extraFields || {}).length;
-      const mergedExtraCount = Math.max(0, (property.proposals?.length || 1) - 1);
+      const diffCount = (property.proposals?.length || 0) > 1
+        ? InheritanceModel.buildProposalDiffs(model, property).fields.length
+        : 0;
+      let mergedTag = null;
       if (extraCount) {
-        const extraTag = action('+' + extraCount + (extraCount === 1 ? ' dado extra' : ' dados extras'), 'row-extra-btn', () => rowDetail(property, current, change, mergedExtraCount > 0), meta);
+        const extraTag = action('+' + extraCount + (extraCount === 1 ? ' dado extra' : ' dados extras'), 'row-extra-btn', () => rowDetail(property, current, change, diffCount > 0), meta);
         extraTag.setAttribute('aria-label', group(property.address, 'Ver ' + extraCount + ' dados extras e comparação'));
-      } else if (mergedExtraCount) {
-        const mergedTag = action('+' + mergedExtraCount + (mergedExtraCount === 1 ? ' dado unido' : ' dados unidos'), 'row-extra-btn', () => rowDetail(property, current, change, true), meta);
-        mergedTag.setAttribute('aria-label', group(property.address, 'Comparar diferenças entre as ' + (mergedExtraCount + 1) + ' planilhas unidas'));
+      } else if (diffCount) {
+        mergedTag = action('+' + diffCount + (diffCount === 1 ? ' dado unido' : ' dados unidos'), 'row-extra-btn', () => rowDetail(property, current, change, true), meta);
+        mergedTag.setAttribute('aria-label', group(property.address, 'Comparar ' + diffCount + ' diferenças entre planilhas unidas'));
       }
       const divergent = action('', 'row-conflict-btn', () => rowDetail(property, current, change, true), meta);
       divergent.setAttribute('aria-label', group(property.address, 'Comparar diferenças entre planilhas'));
@@ -950,7 +954,7 @@ const InheritanceView = (() => {
       const sourceSearch = (property.sources || []).join(' ');
       const search = Workbook.normalize(property.address + ' ' + property.interests.join(' ') + ' ' + property.condition + ' ' + extraSearch + ' ' + sourceSearch);
       views.set(property.key, {
-        row, wishTrigger, status, missingCond, occNote, divergent, valInputs, average, netNote, condition, property, search
+        row, wishTrigger, status, missingCond, occNote, mergedTag, divergent, valInputs, average, netNote, condition, property, search
       });
       fragment.append(row);
     }
@@ -1042,6 +1046,9 @@ const InheritanceView = (() => {
         ? 'Conflito: ' + property.divergent.join(', ') + ' · Ver diferença'
         : '';
       view.divergent.hidden = !property.divergent.length;
+      if (view.mergedTag) {
+        view.mergedTag.hidden = property.divergent.length > 0;
+      }
 
       // Keep appraisal & condition controls synced if resolved via comparison modal
       property.values.forEach((val, idx) => {
