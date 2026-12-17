@@ -378,16 +378,148 @@ const InheritanceView = (() => {
     showDetails('Todos os dados extraídos das planilhas', [intro, wrap], true);
   }
 
-  byId('extra-data-btn')?.addEventListener('click', openExtraDataOverview);
+  function buildHorizontalComparison(property, onApply) {
+    if (!activeModel) return null;
+    const diff = InheritanceModel.buildProposalDiffs(activeModel, property);
+    if (diff.sources.length < 2) return null;
 
-  function rowDetail(property, calculation, edit) {
+    const section = make('section', null, 'compare-section');
+    const headRow = make('div', null, 'compare-head');
+    const titleText = property.divergent.length
+      ? 'Comparação horizontal das planilhas unidas · Conflito em ' + property.divergent.join(', ')
+      : 'Comparação horizontal das planilhas unidas (' + diff.sources.length + ')';
+    node('h3', titleText, 'detail-section-title' + (property.divergent.length ? ' is-warn' : ''), headRow);
+    section.append(headRow);
+
+    const wrap = make('div', null, 'compare-scroll');
+    const table = make('table', null, 'compare-table');
+    const thead = make('thead');
+    const htr = make('tr');
+    const fieldTh = node('th', 'Campo', 'compare-col-field', htr);
+    fieldTh.scope = 'col';
+    diff.sources.forEach((src, idx) => {
+      const th = make('th', null, 'compare-col-source');
+      th.scope = 'col';
+      node('span', 'Planilha ' + (idx + 1), 'compare-src-tag', th);
+      node('span', src.label, 'compare-src-name', th);
+      htr.append(th);
+    });
+    const diffTh = node('th', 'Diferença', 'compare-col-diff', htr);
+    diffTh.scope = 'col';
+    thead.append(htr);
+
+    const tbodyEl = make('tbody');
+    const formatCellVal = (item, raw) => {
+      if (item.type === 'money') return raw == null ? '—' : money(raw * 100);
+      if (item.type === 'percent') return raw == null ? '—' : decimalFormatter.format(raw) + '%';
+      return raw || '—';
+    };
+
+    for (const item of diff.fields) {
+      const tr = make('tr', null, item.isConflict ? 'compare-row-conflict' : (item.isDiff ? 'compare-row-diff' : ''));
+      const labelTh = node('th', item.label, 'compare-field-name', tr);
+      labelTh.scope = 'row';
+
+      item.values.forEach((val, idx) => {
+        const td = make('td', null, 'compare-val-cell' + (item.type === 'money' || item.type === 'percent' ? ' mono' : ''));
+        const valWrap = node('div', null, 'compare-val-wrap', td);
+        node('span', formatCellVal(item, val), 'compare-val-text', valWrap);
+        if (onApply && item.isConflict && item.field) {
+          const candidate = item.rawValues ? item.rawValues[idx] : val;
+          const isValidCandidate = candidate != null && candidate !== '';
+          const isCurrent = candidate === item.currentValue;
+          if (isValidCandidate) {
+            if (isCurrent) {
+              node('span', 'Em uso', 'compare-active-tag', valWrap);
+            } else {
+              const useBtn = action('Usar', 'compare-use-btn', () => {
+                onApply(item.field, candidate, item.slotIndex);
+              }, valWrap);
+              useBtn.setAttribute('aria-label', 'Usar ' + formatCellVal(item, val) + ' em ' + item.label);
+            }
+          }
+        }
+        tr.append(td);
+      });
+
+      const diffTd = make('td', null, 'compare-diff-cell' + (item.isConflict ? ' is-conflict' : ''));
+      if (item.isConflict && item.type === 'money' && item.delta > 0) {
+        diffTd.classList.add('mono');
+        diffTd.textContent = 'Δ ' + money(item.delta * 100);
+      } else if (item.isConflict && item.type === 'percent' && item.delta > 0) {
+        diffTd.classList.add('mono');
+        diffTd.textContent = 'Δ ' + decimalFormatter.format(item.delta) + '%';
+      } else if (item.summary === 'average-diff' && item.delta > 0) {
+        diffTd.classList.add('mono');
+        diffTd.textContent = 'Δ ' + money(item.delta * 100);
+      } else {
+        diffTd.textContent = item.summary === 'conflict' ? 'Divergente' : item.summary;
+      }
+      tr.append(diffTd);
+      tbodyEl.append(tr);
+    }
+
+    table.append(thead, tbodyEl);
+    wrap.append(table);
+    section.append(wrap);
+    return section;
+  }
+
+  let activeEditCallback;
+
+  function openConflictsOverview() {
+    if (!activeModel) return;
+    const conflicted = activeModel.rows.filter(row => row.divergent.length > 0);
+    if (!conflicted.length) {
+      showDetails('Conflitos entre planilhas', [make('p', 'Nenhum conflito pendente no momento.', 'detail-subtitle')]);
+      return;
+    }
+    const intro = make(
+      'p',
+      conflicted.length + (conflicted.length === 1 ? ' imóvel possui' : ' imóveis possuem')
+        + ' dados divergentes entre as planilhas unidas. Compare lado a lado e clique em "Usar" se quiser trocar o valor aplicado.',
+      'detail-subtitle'
+    );
+    const list = make('div', null, 'conflicts-overview-list');
+    for (const property of conflicted) {
+      const card = make('div', null, 'conflict-overview-card');
+      const cardHead = make('div', null, 'conflict-card-head');
+      node('h3', property.address, 'conflict-card-title', cardHead);
+      node('span', 'Conflito: ' + property.divergent.join(', '), 'conflict-card-tag', cardHead);
+      card.append(cardHead);
+      const comp = buildHorizontalComparison(property, (field, value, slotIndex) => {
+        activeEditCallback?.(property.key, field, value, slotIndex);
+        openConflictsOverview();
+      });
+      if (comp) card.append(comp);
+      list.append(card);
+    }
+    showDetails('Conflitos entre planilhas (' + conflicted.length + ')', [intro, list], true);
+  }
+
+  byId('extra-data-btn')?.addEventListener('click', openExtraDataOverview);
+  byId('conflicts-btn')?.addEventListener('click', openConflictsOverview);
+
+  function rowDetail(property, calculation, edit, focusComparison = false) {
+    const compareContainer = make('div', null, 'detail-compare-host');
+    const renderComparison = () => {
+      const comp = buildHorizontalComparison(property, (field, value, slotIndex) => {
+        edit(field, value, slotIndex);
+      });
+      if (comp) compareContainer.replaceChildren(comp);
+      else compareContainer.replaceChildren();
+    };
+
     const grid = make('div',null,'detail-grid');
     const occupancy = node('label','Ocupação do imóvel',null,grid);
     occupancy.append(selectField(['Ocupado','Desocupado','A confirmar'],property.occupancy,'Ocupação do imóvel',value => edit('occupancy',value)));
     const depreciation = node('label','Depreciação (%)',null,grid);
     depreciation.append(numberField(property.depreciation,'Depreciação (%)',100,value => edit('depreciation',value)));
     const valueBox = make('div',null,'detail-values');
-    const sections = [grid, valueBox];
+    const hasMerged = (property.proposals?.length || 0) > 1;
+    const sections = focusComparison || property.divergent.length > 0
+      ? [compareContainer, valueBox, grid]
+      : [grid, valueBox, compareContainer];
 
     const extraEntries = Object.entries(property.extraFields || {});
     if (extraEntries.length || (property.sources && property.sources.length)) {
@@ -402,22 +534,6 @@ const InheritanceView = (() => {
       sections.push(extraBox);
     }
 
-    const details = make('details');
-    details.append(make('summary','Ver propostas importadas (' + property.proposals.length + ')'));
-    for (const item of property.proposals) {
-      const extraText = Object.entries(item.extraFields || {}).map(([k, v]) => k + ': ' + v).join(' · ');
-      const text = item.previousNotes || [
-        item.interests.join(', ') || 'Sem interessados',
-        item.condition || 'Sem condição',
-        item.depreciation == null ? 'Sem depreciação' : item.depreciation + '%',
-        item.values.map(value => value == null ? '—' : money(value * 100)).join(' / '),
-        extraText
-      ].filter(Boolean).join(' · ');
-      const paragraph = node('p',null,null,details);
-      paragraph.append(make('strong',item.source + ' · '),document.createTextNode(text));
-    }
-    sections.push(details);
-
     renderCurrentDetails = () => {
       const current = calculation();
       valueBox.replaceChildren(
@@ -426,10 +542,11 @@ const InheritanceView = (() => {
         detailLine('Valor líquido', money(current.net)),
         ...current.parts.flatMap((amount,index) => amount ? [detailLine('Parcela · ' + current.people[index], money(amount))] : [])
       );
+      if (hasMerged) renderComparison();
     };
     activeKey = property.key;
     renderCurrentDetails();
-    showDetails(property.address, sections);
+    showDetails(property.address, sections, hasMerged);
   }
 
   function renderHeirChart(model, summary) {
@@ -700,6 +817,7 @@ const InheritanceView = (() => {
   function render(model, getSummary, edit, selectFilter, selectCondition) {
     activeModel = model;
     activeGetSummary = getSummary;
+    activeEditCallback = edit;
     activeSelectFilter = selectFilter;
     activeSelectCondition = selectCondition;
     currentConditionFilter = '';
@@ -772,11 +890,17 @@ const InheritanceView = (() => {
       missingCond.hidden = true;
       const occNote = node('span', null, 'row-occ', meta);
       const extraCount = Object.keys(property.extraFields || {}).length;
+      const mergedExtraCount = Math.max(0, (property.proposals?.length || 1) - 1);
       if (extraCount) {
-        const extraTag = action('+' + extraCount + (extraCount === 1 ? ' dado extra' : ' dados extras'), 'row-extra-btn', () => rowDetail(property, current, change), meta);
-        extraTag.setAttribute('aria-label', group(property.address, 'Ver ' + extraCount + ' dados extras'));
+        const extraTag = action('+' + extraCount + (extraCount === 1 ? ' dado extra' : ' dados extras'), 'row-extra-btn', () => rowDetail(property, current, change, mergedExtraCount > 0), meta);
+        extraTag.setAttribute('aria-label', group(property.address, 'Ver ' + extraCount + ' dados extras e comparação'));
+      } else if (mergedExtraCount) {
+        const mergedTag = action('+' + mergedExtraCount + (mergedExtraCount === 1 ? ' dado unido' : ' dados unidos'), 'row-extra-btn', () => rowDetail(property, current, change, true), meta);
+        mergedTag.setAttribute('aria-label', group(property.address, 'Comparar diferenças entre as ' + (mergedExtraCount + 1) + ' planilhas unidas'));
       }
-      const divergent = node('span', null, 'divergent-note', meta);
+      const divergent = action('', 'row-conflict-btn', () => rowDetail(property, current, change, true), meta);
+      divergent.setAttribute('aria-label', group(property.address, 'Comparar diferenças entre planilhas'));
+      divergent.hidden = true;
 
       // Col 3: Desejo Dropdown Selector (exact dropdown behavior like the document)
       const wishCell = node('td', null, 'cell-wish', row);
@@ -788,9 +912,12 @@ const InheritanceView = (() => {
       wishTrigger.setAttribute('aria-label', group(property.address, 'Escolher interessados'));
 
       // Col 4-6: 3 Editable Appraisal Values
+      const valInputs = [];
       property.values.forEach((value, index) => {
         const valCell = node('td', null, 'cell-val', row);
-        valCell.append(numberField(value, group(property.address, model.labels[index]), 1e10, amount => change('values', amount, index)));
+        const input = numberField(value, group(property.address, model.labels[index]), 1e10, amount => change('values', amount, index));
+        valInputs.push(input);
+        valCell.append(input);
       });
 
       // Col 7: Average Valuation (Bold Single-Line Tabular)
@@ -823,7 +950,7 @@ const InheritanceView = (() => {
       const sourceSearch = (property.sources || []).join(' ');
       const search = Workbook.normalize(property.address + ' ' + property.interests.join(' ') + ' ' + property.condition + ' ' + extraSearch + ' ' + sourceSearch);
       views.set(property.key, {
-        row, wishTrigger, status, missingCond, occNote, divergent, average, netNote, condition, property, search
+        row, wishTrigger, status, missingCond, occNote, divergent, valInputs, average, netNote, condition, property, search
       });
       fragment.append(row);
     }
@@ -911,8 +1038,21 @@ const InheritanceView = (() => {
         view.occNote.hidden = true;
       }
 
-      view.divergent.textContent = property.divergent.length ? 'Conflito: ' + property.divergent.join(', ') : '';
+      view.divergent.textContent = property.divergent.length
+        ? 'Conflito: ' + property.divergent.join(', ') + ' · Ver diferença'
+        : '';
       view.divergent.hidden = !property.divergent.length;
+
+      // Keep appraisal & condition controls synced if resolved via comparison modal
+      property.values.forEach((val, idx) => {
+        const input = view.valInputs?.[idx];
+        if (input && document.activeElement !== input) {
+          input.value = val == null ? '' : decimalFormatter.format(val);
+        }
+      });
+      if (view.condition && document.activeElement !== view.condition) {
+        view.condition.value = property.condition || '';
+      }
 
       view.average.textContent = money(item.gross);
       if (Number.isFinite(property.lockedAverage)) {
@@ -964,6 +1104,12 @@ const InheritanceView = (() => {
 
     const divergentBtn = byId('filter-divergent');
     if (divergentBtn) divergentBtn.hidden = counters.divergent === 0;
+
+    const conflictsBtn = byId('conflicts-btn');
+    if (conflictsBtn) {
+      conflictsBtn.hidden = counters.divergent === 0;
+      conflictsBtn.textContent = 'Comparar conflitos (' + counters.divergent + ')';
+    }
 
     const uncondBtn = byId('filter-unconditioned');
     if (uncondBtn) uncondBtn.classList.toggle('has-pending', counters.unconditioned > 0);

@@ -332,5 +332,177 @@ function assign(model, key, value, field, index) {
   property.divergent = property.divergent.filter(item => item !== label);
 }
 
-return {makeModel, calculate, classifyBalance, conditionKey, photoFor, assign};
+function buildProposalDiffs(model, property) {
+  const proposals = property.proposals || [];
+  const sources = proposals.map((item, idx) => ({
+    index: idx,
+    label: item.source || ('Planilha ' + (idx + 1)),
+    address: item.address || property.address
+  }));
+
+  const fields = [];
+  const numericAvg = item => {
+    if (Number.isFinite(item.originalAverage)) return item.originalAverage;
+    const nums = (item.values || []).filter(Number.isFinite);
+    return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : null;
+  };
+
+  // 1. Address spelling across merged files (only show if spellings actually differ)
+  const rawAddresses = proposals.map(item => String(item.address || '').trim());
+  if (new Set(rawAddresses.filter(Boolean)).size > 1) {
+    fields.push({
+      id: 'address',
+      label: 'Endereço na planilha',
+      type: 'text',
+      values: rawAddresses,
+      isDiff: false,
+      isConflict: false,
+      summary: 'Mesmo imóvel'
+    });
+  }
+
+  // 2. Desejo (interests)
+  const wishStrings = proposals.map(item => (item.interests || []).join(', '));
+  const distinctWishes = new Set(wishStrings.map(w => Workbook.normalize(w)).filter(Boolean));
+  fields.push({
+    id: 'interests',
+    label: 'Desejo',
+    type: 'text',
+    values: wishStrings.map(w => w || '—'),
+    isDiff: distinctWishes.size > 1,
+    isConflict: false,
+    summary: property.interests.length ? 'Unidos: ' + property.interests.join(', ') : 'Sem interessados'
+  });
+
+  // 3. The 3 appraisal slots
+  for (let i = 0; i < 3; i++) {
+    const slotValues = proposals.map(item => Number.isFinite(item.values?.[i]) ? item.values[i] : null);
+    const finite = slotValues.filter(Number.isFinite);
+    if (!finite.length) continue;
+    const distinct = [...new Set(finite)];
+    const isConflict = distinct.length > 1;
+    const delta = isConflict ? Math.max(...finite) - Math.min(...finite) : 0;
+    fields.push({
+      id: 'value-' + i,
+      field: 'values',
+      slotIndex: i,
+      label: model.labels[i] || ('Avaliação ' + (i + 1)),
+      type: 'money',
+      values: slotValues,
+      currentValue: property.values[i],
+      isDiff: isConflict || (finite.length < proposals.length),
+      isConflict,
+      delta,
+      summary: isConflict ? 'conflict' : (finite.length < proposals.length ? 'Complementar' : 'Igual')
+    });
+  }
+
+  // 4. Average per spreadsheet
+  const avgValues = proposals.map(numericAvg);
+  const finiteAvgs = avgValues.filter(Number.isFinite);
+  if (finiteAvgs.length) {
+    const spread = Math.max(...finiteAvgs) - Math.min(...finiteAvgs);
+    const isDiff = spread > 0.005;
+    fields.push({
+      id: 'average',
+      label: 'Média da planilha',
+      type: 'money',
+      values: avgValues,
+      isDiff,
+      isConflict: false,
+      delta: isDiff ? spread : 0,
+      summary: Number.isFinite(property.lockedAverage) ? 'Mantida da base' : (isDiff ? 'average-diff' : 'Igual')
+    });
+  }
+
+  // 5. Condition
+  const condValues = proposals.map(item => String(item.condition || '').trim());
+  const nonEmptyConds = [...new Set(condValues.filter(Boolean))];
+  if (nonEmptyConds.length) {
+    const isConflict = nonEmptyConds.length > 1;
+    fields.push({
+      id: 'condition',
+      field: 'condition',
+      label: 'Condição',
+      type: 'text',
+      values: condValues.map(v => v || '—'),
+      rawValues: condValues,
+      currentValue: property.condition,
+      isDiff: isConflict || condValues.some(v => !v),
+      isConflict,
+      summary: isConflict ? nonEmptyConds.join(' ≠ ') : (condValues.some(v => !v) ? 'Complementar' : 'Igual')
+    });
+  }
+
+  // 6. Depreciation (when populated on any proposal)
+  const depValues = proposals.map(item => Number.isFinite(item.depreciation) ? item.depreciation : null);
+  const finiteDeps = depValues.filter(Number.isFinite);
+  if (finiteDeps.length) {
+    const distinctDeps = [...new Set(finiteDeps)];
+    const isConflict = distinctDeps.length > 1;
+    fields.push({
+      id: 'depreciation',
+      field: 'depreciation',
+      label: 'Depreciação (%)',
+      type: 'percent',
+      values: depValues,
+      currentValue: property.depreciation,
+      isDiff: isConflict || depValues.some(v => v == null),
+      isConflict,
+      delta: isConflict ? Math.max(...finiteDeps) - Math.min(...finiteDeps) : 0,
+      summary: isConflict ? 'Valores diferentes' : (depValues.some(v => v == null) ? 'Complementar' : 'Igual')
+    });
+  }
+
+  // 7. Occupancy (when meaningful on any proposal)
+  const occValues = proposals.map(item => String(item.occupancy || '').trim());
+  const meaningfulOcc = [...new Set(occValues.filter(v => v && v !== 'A confirmar'))];
+  if (meaningfulOcc.length) {
+    const isConflict = meaningfulOcc.length > 1;
+    const hasMissingOcc = occValues.some(v => !v || v === 'A confirmar');
+    fields.push({
+      id: 'occupancy',
+      field: 'occupancy',
+      label: 'Ocupação',
+      type: 'text',
+      values: occValues.map(v => v || '—'),
+      rawValues: occValues,
+      currentValue: property.occupancy,
+      isDiff: isConflict || hasMissingOcc,
+      isConflict,
+      summary: isConflict ? meaningfulOcc.join(' ≠ ') : (hasMissingOcc ? 'Complementar' : 'Igual')
+    });
+  }
+
+  // 8. Extra fields across proposals
+  const extraKeys = [];
+  const seenExtras = new Set();
+  for (const item of proposals) {
+    for (const k of Object.keys(item.extraFields || {})) {
+      if (!seenExtras.has(k)) {
+        seenExtras.add(k);
+        extraKeys.push(k);
+      }
+    }
+  }
+  for (const k of extraKeys) {
+    const vals = proposals.map(item => String(item.extraFields?.[k] ?? '').trim());
+    const distinct = [...new Set(vals.map(v => Workbook.normalize(v)).filter(Boolean))];
+    const isConflict = distinct.length > 1;
+    fields.push({
+      id: 'extra-' + k,
+      label: k,
+      type: 'text',
+      values: vals.map(v => v || '—'),
+      isDiff: isConflict || vals.some(v => !v),
+      isConflict,
+      summary: isConflict ? 'Dados diferentes' : (vals.some(v => !v) ? 'Complementar' : 'Igual')
+    });
+  }
+
+  const conflictCount = fields.filter(f => f.isConflict).length;
+  return {sources, fields, conflictCount};
+}
+
+return {makeModel, calculate, classifyBalance, conditionKey, photoFor, assign, buildProposalDiffs};
 })();

@@ -457,3 +457,80 @@ test('Matching addresses join filled appraisals without altering original Média
   // (330000 + 360000 + 390000) / 3 = 360000 -> 36000000 cents
   assert.equal(afterEdit.properties.get(p1.key).gross, 36000000);
 });
+
+test('buildProposalDiffs computes side-by-side deltas, conflicts, and complementary fields', () => {
+  const { InheritanceModel } = loadModel();
+  const makeRow = (key, address, interests, values, condition, extraFields = {}) => ({
+    key,
+    rowNumber: 6,
+    address,
+    incumbent: '',
+    interests,
+    values,
+    originalAverage: null,
+    condition,
+    depreciation: null,
+    occupancy: 'A confirmar',
+    previousWarnings: [],
+    previousNotes: '',
+    extraFields,
+    extraOccurrences: [],
+  });
+
+  const bookA = {
+    sheets: [{
+      source: 'Planilha-Ana.xlsx',
+      heirs: ['Ana', 'Bruno'],
+      labels: ['Imobiliária A', 'Imobiliária B', 'Laudo'],
+      conditions: ['Excelente', 'Bom', 'Regular', 'Ruim'],
+      rows: new Map([
+        ['k1', makeRow('k1', 'Rua Cel. Cornélio Soares, 195', ['Ana'], [310000, 325000, null], 'Bom', { Observacao: 'Frente norte' })],
+      ]),
+    }],
+  };
+  const bookB = {
+    sheets: [{
+      source: 'Planilha-Bruno.xlsx',
+      heirs: ['Ana', 'Bruno'],
+      labels: ['Imobiliária A', 'Imobiliária B', 'Laudo'],
+      conditions: ['Excelente', 'Bom', 'Regular', 'Ruim'],
+      rows: new Map([
+        ['k2', makeRow('k2', 'R. Coronel Cornelio Soares, nº 195', ['Bruno'], [310000, 340000, 315000], 'Regular', { Observacao: 'Reformado' })],
+      ]),
+    }],
+  };
+
+  const model = InheritanceModel.makeModel([bookA, bookB]);
+  assert.equal(model.rows.length, 1);
+  const prop = model.rows[0];
+  const diff = InheritanceModel.buildProposalDiffs(model, prop);
+
+  assert.equal(diff.sources.length, 2);
+  assert.equal(diff.sources[0].label, 'Planilha-Ana.xlsx');
+  assert.equal(diff.sources[1].label, 'Planilha-Bruno.xlsx');
+
+  const slot0 = diff.fields.find(f => f.id === 'value-0');
+  assert.equal(slot0.isConflict, false);
+  assert.equal(slot0.summary, 'Igual');
+
+  const slot1 = diff.fields.find(f => f.id === 'value-1');
+  assert.equal(slot1.isConflict, true);
+  assert.equal(slot1.delta, 15000);
+  assert.deepEqual(Array.from(slot1.values), [325000, 340000]);
+
+  const slot2 = diff.fields.find(f => f.id === 'value-2');
+  assert.equal(slot2.isConflict, false);
+  assert.equal(slot2.isDiff, true);
+  assert.equal(slot2.summary, 'Complementar');
+
+  const condField = diff.fields.find(f => f.id === 'condition');
+  assert.equal(condField.isConflict, true);
+  assert.equal(condField.summary, 'Bom ≠ Regular');
+
+  const extraField = diff.fields.find(f => f.id === 'extra-Observacao');
+  assert.equal(extraField.isConflict, true);
+  assert.deepEqual(Array.from(extraField.values), ['Frente norte', 'Reformado']);
+
+  assert.equal(diff.conflictCount, 3);
+});
+

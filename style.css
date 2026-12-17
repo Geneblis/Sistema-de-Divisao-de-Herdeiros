@@ -1459,6 +1459,231 @@ dialog::backdrop { background: rgba(20, 29, 24, 0.56); }
   min-width: 10rem;
 }
 
+.btn-conflict {
+  color: var(--warn);
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
+.btn-conflict:hover:not(:disabled) {
+  background: #f9eed2;
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.row-conflict-btn {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--warn);
+  font-size: 0.75rem;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: normal;
+  text-align: left;
+}
+
+.row-conflict-btn:hover:not(:disabled) {
+  background: transparent;
+  border: 0;
+  color: var(--danger);
+}
+
+/* ── Horizontal Side-by-Side Conflict Comparison ── */
+.detail-compare-host:empty { display: none; }
+
+.compare-section {
+  margin: 0.25rem 0 1rem;
+}
+
+.compare-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.compare-head .detail-section-title { margin-bottom: 0; }
+.compare-head .detail-section-title.is-warn { color: var(--warn); }
+
+.compare-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.83rem;
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 0.52rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.compare-table th:last-child,
+.compare-table td:last-child { border-right: 0; }
+.compare-table tbody tr:last-child th,
+.compare-table tbody tr:last-child td { border-bottom: 0; }
+
+.compare-table thead th {
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-weight: 600;
+  vertical-align: bottom;
+}
+
+.compare-col-field {
+  min-width: 10.5rem;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+.compare-col-source { min-width: 13.5rem; }
+.compare-col-diff { min-width: 9rem; }
+
+.compare-src-tag {
+  display: block;
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.compare-src-name {
+  display: block;
+  margin-top: 0.1rem;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.compare-field-name {
+  font-weight: 600;
+  color: var(--ink-secondary);
+  background: var(--surface);
+  position: sticky;
+  left: 0;
+  white-space: nowrap;
+}
+
+.compare-row-diff th,
+.compare-row-diff td {
+  background: #fafbf9;
+}
+
+.compare-row-conflict th,
+.compare-row-conflict td {
+  background: var(--warn-soft);
+}
+
+.compare-row-conflict .compare-field-name {
+  color: var(--warn);
+}
+
+.compare-val-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.compare-val-text {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.compare-row-conflict .compare-val-text {
+  font-weight: 650;
+}
+
+.compare-active-tag {
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 650;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.compare-use-btn {
+  min-height: 24px;
+  padding: 0.12rem 0.5rem;
+  font-family: var(--font-sans);
+  font-size: 0.73rem;
+  font-weight: 600;
+  border-color: var(--warn-border);
+  background: var(--surface);
+  color: var(--warn);
+}
+
+.compare-use-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.compare-diff-cell {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.compare-diff-cell.is-conflict {
+  color: var(--danger);
+  font-weight: 650;
+}
+
+.conflicts-overview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  max-height: 66vh;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
+
+.conflict-overview-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.85rem 1rem 0.25rem;
+  background: var(--canvas);
+}
+
+.conflict-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.55rem;
+}
+
+.conflict-card-title {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.conflict-card-tag {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--warn);
+}
+
 /* ── Responsive Breakpoints ── */
 @media (max-width: 1180px) {
   .heir-chart { grid-template-columns: repeat(3, minmax(0, 1fr)); }
