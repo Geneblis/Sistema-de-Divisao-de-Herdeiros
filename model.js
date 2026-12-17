@@ -96,7 +96,8 @@ function makeModel(workbooks) {
     Workbook.addressKey ? Workbook.addressKey(address) : Workbook.normalize(address)
   );
 
-  for (const sheet of sheets) {
+  for (let sheetIndex = 0; sheetIndex < sheets.length; sheetIndex++) {
+    const sheet = sheets[sheetIndex];
     for (const header of sheet.extraHeaders || []) registerExtraColumn(header);
     const orderedRows = [...sheet.rows.values()]
       .sort((a, b) => a.row - b.row)
@@ -118,6 +119,7 @@ function makeModel(workbooks) {
         values: alignedValues,
         originalAverage: Number.isFinite(property.originalAverage) ? property.originalAverage : null,
         extraFields: normalizedExtras,
+        sheetIndex,
         source: sheet.source
       };
       delete proposal.extraOccurrences;
@@ -161,16 +163,31 @@ function makeModel(workbooks) {
     const proposalAvg = item => (
       Number.isFinite(item.originalAverage) ? item.originalAverage : averageOf(item.values)
     );
-    const mergedAverages = proposals.map(proposalAvg).filter(Number.isFinite);
+    // Sum Avaliação Média ONLY when the same address repeats within the SAME sheet (e.g. 50% + 50% rows),
+    // never summing across different sheets so importing 2 heirs' spreadsheets does not double Monte-mor.
+    const bySheet = new Map();
+    for (const item of proposals) {
+      const idx = item.sheetIndex ?? 0;
+      if (!bySheet.has(idx)) bySheet.set(idx, []);
+      bySheet.get(idx).push(item);
+    }
+    const sheetSummaries = [...bySheet.values()].map(items => {
+      const parts = items.map(proposalAvg).filter(Number.isFinite);
+      if (!parts.length) return {total: null, parts: [], isSummed: false};
+      if (items.length > 1 && parts.length >= 2) {
+        return {total: parts.reduce((a, b) => a + b, 0), parts, isSummed: true};
+      }
+      return {total: parts[0], parts, isSummed: false};
+    });
+    const primarySheet = sheetSummaries.find(s => Number.isFinite(s.total)) || null;
     let lockedAverage = null;
     let summedAverages = null;
-    if (proposals.length > 1 && mergedAverages.length >= 2) {
-      lockedAverage = mergedAverages.reduce((a, b) => a + b, 0);
-      summedAverages = mergedAverages;
-    } else if (mergedAverages.length === 1) {
-      const singleAvg = mergedAverages[0];
-      if (joinedAvg == null || Math.abs(singleAvg - joinedAvg) > 0.005) {
-        lockedAverage = singleAvg;
+    if (primarySheet?.isSummed) {
+      lockedAverage = primarySheet.total;
+      summedAverages = primarySheet.parts;
+    } else if (primarySheet && Number.isFinite(primarySheet.total)) {
+      if (joinedAvg == null || Math.abs(primarySheet.total - joinedAvg) > 0.005) {
+        lockedAverage = primarySheet.total;
       }
     }
 

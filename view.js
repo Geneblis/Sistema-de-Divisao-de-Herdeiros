@@ -1029,7 +1029,7 @@ const InheritanceView = (() => {
         const values = property.values.filter(Number.isFinite);
         let explanation;
         if (property.summedAverages?.length) {
-          explanation = 'Soma da coluna Avaliação Média (' + property.summedAverages.length + ' registros do mesmo endereço): '
+          explanation = 'Soma da coluna Avaliação Média (' + property.summedAverages.length + ' registros do mesmo endereço na mesma planilha): '
             + property.summedAverages.map(v => money(v * 100)).join(' + ') + ' = ' + money(current().gross)
             + '. Ao editar qualquer avaliação na tabela, a média passa a ser recalculada.';
         } else if (Number.isFinite(property.lockedAverage)) {
