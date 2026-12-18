@@ -133,7 +133,7 @@ const InheritanceView = (() => {
     if (!activeGetSummary) return;
     const req = activeGetSummary().requirements;
     if (!req.allConditionsFilled) {
-      activeSelectCondition?.('sem-condicao', true);
+      activeSelectFilter?.('unconditioned', true);
     } else {
       document.querySelector('.inventory-section')?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
     }
@@ -1040,11 +1040,12 @@ const InheritanceView = (() => {
     container.replaceChildren(layout);
   }
 
-  function syncConditionFilterUi(summary, conditionFilter) {
-    renderConditionChart(summary, conditionFilter);
+  function syncConditionFilterUi(summary, conditionFilter, filter = 'all') {
+    const effectiveCondition = conditionFilter || (filter === 'unconditioned' ? 'sem-condicao' : '');
+    renderConditionChart(summary, effectiveCondition);
     const clearBtn = byId('condition-filter-clear');
     if (!clearBtn) return;
-    if (conditionFilter && conditionFilter !== 'sem-condicao') {
+    if (conditionFilter) {
       const entry = summary.conditionBreakdown.find(item => item.key === conditionFilter);
       clearBtn.textContent = 'Condição: ' + (entry?.label || conditionFilter) + ' ×';
       clearBtn.hidden = false;
@@ -1218,7 +1219,9 @@ const InheritanceView = (() => {
   }
 
   function matches(view, filter, query, conditionFilter = '') {
-    const statusOk = filter === 'all' || filter === view.row.dataset.status
+    const statusOk = filter === 'all'
+      || filter === view.row.dataset.status
+      || (filter === 'unconditioned' && view.row.dataset.condition === 'sem-condicao')
       || (filter === 'divergent' && view.property.divergent.length > 0);
     const condOk = !conditionFilter || view.row.dataset.condition === conditionFilter;
     return view.search.includes(query) && statusOk && condOk;
@@ -1239,7 +1242,7 @@ const InheritanceView = (() => {
       visible += Number(shown);
     }
     showCount();
-    if (activeGetSummary) syncConditionFilterUi(activeGetSummary(), conditionFilter);
+    if (activeGetSummary) syncConditionFilterUi(activeGetSummary(), conditionFilter, filter);
   }
 
   function refresh(model, summary, filter, query, changedKey, conditionFilter = '') {
@@ -1414,7 +1417,7 @@ const InheritanceView = (() => {
     renderHeirChart(model, summary);
     renderDeviationChart(model, summary);
     renderStatusChart(summary);
-    syncConditionFilterUi(summary, conditionFilter);
+    syncConditionFilterUi(summary, conditionFilter, filter);
   }
 
   function message(text, error = false) {

@@ -168,23 +168,31 @@
 
   function syncFilterButtons() {
     for (const option of byId('filters').querySelectorAll('[data-filter]')) {
-      const pressed = option.dataset.filter === 'all'
-        ? state.filter === 'all' && !state.conditionFilter
-        : option.dataset.filter === state.filter;
+      const pressed = !state.conditionFilter && option.dataset.filter === state.filter;
       option.setAttribute('aria-pressed', String(pressed));
     }
-    const uncondBtn = byId('filter-unconditioned');
-    if (uncondBtn) uncondBtn.setAttribute('aria-pressed', String(state.conditionFilter === 'sem-condicao'));
   }
 
-  function applyFilter(nextFilter) {
+  function applyFilter(nextFilter, scrollToInventory = false) {
     state.filter = nextFilter;
-    if (nextFilter === 'all') state.conditionFilter = '';
+    state.conditionFilter = '';
     syncFilterButtons();
     view.filterRows(state.filter, state.query, state.conditionFilter);
+    if (scrollToInventory) {
+      document.querySelector('.inventory-section')?.scrollIntoView({behavior:'smooth', block:'nearest'});
+    }
   }
 
   function applyConditionFilter(nextCondition, scrollToInventory = false) {
+    if (nextCondition === 'sem-condicao') {
+      if (state.filter === 'unconditioned' && !state.conditionFilter) {
+        applyFilter('all');
+      } else {
+        applyFilter('unconditioned', scrollToInventory);
+      }
+      return;
+    }
+    state.filter = 'all';
     state.conditionFilter = state.conditionFilter === nextCondition ? '' : nextCondition;
     syncFilterButtons();
     view.filterRows(state.filter, state.query, state.conditionFilter);
@@ -282,11 +290,6 @@
   });
 
   byId('filters').addEventListener('click',event => {
-    const condBtn = event.target.closest('button[data-condition]');
-    if (condBtn) {
-      applyConditionFilter(condBtn.dataset.condition);
-      return;
-    }
     const button = event.target.closest('button[data-filter]');
     if (!button) return;
     applyFilter(button.dataset.filter);
