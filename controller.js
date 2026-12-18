@@ -143,20 +143,22 @@
 
   function buildSampleFiles() {
     const baseRows = [
-      {wish: 'Ana Clara', address: 'Rua Afrânio Godoy, 559', v: [420000, 445000, 430000], condition: 'Bom'},
+      {wish: 'Ana Clara', address: 'Rua Afrânio Godoy, 559', v: [210000, 222500, 215000], condition: 'Bom'},
+      {wish: 'VAZIO', address: 'Rua Afrânio Godoy, 559', v: [210000, 222500, 215000], condition: 'Bom'},
       {wish: 'Ana Clara', address: 'Rua Cel. Cornélio Soares, 195', v: [310000, 325000, 315000], condition: 'Excelente'},
       {wish: 'Carla', address: 'Rua Enock Inácio de Oliveira, 482', v: [510000, 495000, 505000], condition: 'Bom'},
       {wish: 'VAZIO', address: 'Rua Joaquim Conrado de Lorena e Sá, 151', v: [185000, 195000, 190000], condition: 'Regular'},
       {wish: 'Diego', address: 'Rua José Alves da Silveira, 748', v: [360000, 375000, 368000], condition: 'Bom'},
-      {wish: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Ruim'}
+      {wish: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Crítico'}
     ];
     const secondRows = [
-      {wish: 'Bruno', address: 'R. Afranio Godoy, 559', v: [420000, 445000, 430000], condition: 'Bom'},
+      {wish: 'VAZIO', address: 'R. Afranio Godoy, 559', v: [210000, 222500, 215000], condition: 'Bom'},
+      {wish: 'Bruno', address: 'R. Afranio Godoy, 559', v: [210000, 222500, 215000], condition: 'Bom'},
       {wish: 'Bruno', address: 'R. Coronel Cornelio Soares, nº 195', v: [310000, 340000, 315000], condition: 'Excelente'},
       {wish: 'Carla', address: 'Rua Enock Inácio de Oliveira, 482', v: [510000, 495000, 505000], condition: 'Bom'},
       {wish: 'VAZIO', address: 'Rua Joaquim Conrado de Lorena e Sá, 151', v: [185000, 195000, 190000], condition: 'Regular'},
       {wish: 'Diego', address: 'Rua José Alves da Silveira, 748', v: [360000, 375000, 368000], condition: 'Bom'},
-      {wish: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Regular'}
+      {wish: 'Eduardo', address: 'Rua Travessa Domingos Rodrigues, 188', v: [275000, 265000, 270000], condition: 'Crítico'}
     ];
     return [
       makeSampleWorkbookFile('HERDEIROS-proposta-Ana.xlsx', baseRows),
@@ -302,9 +304,10 @@
   });
 
   byId('quota-alert').addEventListener('click',() => {
-    const panel = byId('analytics-panel');
-    panel?.scrollIntoView({behavior:'smooth', block:'start'});
-    panel?.querySelector('button')?.focus({preventScroll:true});
+    const heirSection = byId('heir-calc-section');
+    const target = heirSection && !heirSection.hidden ? heirSection : byId('choice-chart');
+    target?.scrollIntoView({behavior:'smooth', block:'start'});
+    target?.querySelector('button')?.focus({preventScroll:true});
   });
 
   byId('large').addEventListener('click',event => {

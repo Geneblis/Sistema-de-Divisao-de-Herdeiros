@@ -88,6 +88,68 @@ const InheritanceView = (() => {
   let activeSelectFilter;
   let activeSelectCondition;
   let currentConditionFilter = '';
+  let divisionHidden = false;
+
+  function formatSharePercent(count) {
+    if (!count || count <= 1) return '100%';
+    const pct = 100 / count;
+    if (Number.isInteger(pct)) return pct + '%';
+    const rounded1 = Math.round(pct * 10) / 10;
+    if (Math.abs(pct - rounded1) < 0.001) return rounded1.toLocaleString('pt-BR', {maximumFractionDigits: 1}) + '%';
+    return pct.toLocaleString('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 2}) + '%';
+  }
+
+  function syncDivisionVisibility() {
+    const heirSection = byId('heir-calc-section');
+    const devSection = byId('deviation-section');
+    const chartsRow = byId('top-charts-row');
+    const hideBtn = byId('toggle-heir-division');
+    const showBtn = byId('show-heir-division');
+    const divisor = activeModel?.heirs?.length || 5;
+    if (heirSection) heirSection.hidden = divisionHidden;
+    if (devSection) devSection.hidden = divisionHidden;
+    if (chartsRow) chartsRow.classList.toggle('two-cols', divisionHidden);
+    if (hideBtn) {
+      hideBtn.setAttribute('aria-pressed', String(divisionHidden));
+      hideBtn.textContent = 'Ocultar cálculo 1/' + divisor;
+    }
+    if (showBtn) {
+      showBtn.hidden = !divisionHidden;
+      showBtn.textContent = 'Mostrar cálculo 1/' + divisor;
+    }
+  }
+
+  byId('toggle-heir-division')?.addEventListener('click', () => {
+    divisionHidden = true;
+    syncDivisionVisibility();
+  });
+
+  byId('show-heir-division')?.addEventListener('click', () => {
+    divisionHidden = false;
+    syncDivisionVisibility();
+  });
+
+  byId('req-conditions')?.addEventListener('click', () => {
+    if (!activeGetSummary) return;
+    const req = activeGetSummary().requirements;
+    if (!req.allConditionsFilled) {
+      activeSelectCondition?.('sem-condicao', true);
+    } else {
+      document.querySelector('.inventory-section')?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    }
+  });
+
+  byId('req-critical')?.addEventListener('click', () => {
+    if (!activeGetSummary) return;
+    const req = activeGetSummary().requirements;
+    if (req.criticalTotal > 0) {
+      activeSelectCondition?.('critico', true);
+    } else {
+      showDetails('Requerimento · Imóvel Crítico', [
+        make('p', 'Marque ao menos um imóvel com a condição "Crítico" na coluna Condição e selecione um ou mais herdeiros em Desejo para cumprir este requerimento.', 'detail-values')
+      ]);
+    }
+  });
 
   function place(popup, source) {
     const target = source.getBoundingClientRect();
@@ -277,14 +339,15 @@ const InheritanceView = (() => {
     const total = summary.totals[heirIndex];
     const balance = summary.balances[heirIndex];
     const state = summary.balanceStates[heirIndex];
+    const isAbove = state === 'above';
     const box = make('div', null, 'detail-values');
     box.append(
       detailLine('Total simulado de ' + name, money(total)),
       detailLine('Cota média igualitária', money(summary.quota)),
       detailLine(
-        state === 'below' ? 'Diferença (abaixo da média)' : state === 'above' ? 'Diferença (acima da média)' : 'Situação da cota',
-        state === 'balanced' ? 'Equilibrado (na média)' : signedMoney(balance),
-        state === 'balanced' ? 'is-ok' : 'is-danger'
+        isAbove ? 'Situação da cota (acima da média)' : 'Situação da cota',
+        isAbove ? signedMoney(balance) + ' · Acima da média' : (balance < -50 ? signedMoney(balance) + ' · Regular' : 'Regular'),
+        isAbove ? 'is-danger' : 'is-ok'
       )
     );
     const parcels = make('div', null, 'detail-values');
@@ -294,9 +357,10 @@ const InheritanceView = (() => {
       const part = calc.parts[heirIndex];
       if (!part) continue;
       hasParcels = true;
+      const fracTag = property.fractionCount > 1 ? ' (' + formatSharePercent(property.fractionCount) + ')' : '';
       const reason = calc.count === 0 ? 'sem interessados (÷ ' + activeModel.heirs.length + ')'
-        : calc.count > 1 ? 'em disputa (÷ ' + calc.count + ')' : 'exclusivo';
-      parcels.append(detailLine(property.address + ' · ' + reason, money(part)));
+        : calc.count > 1 ? 'em disputa · ' + formatSharePercent(calc.count) : 'exclusivo (100%)';
+      parcels.append(detailLine(property.address + fracTag + ' · ' + reason, money(part)));
     }
     if (!hasParcels) parcels.append(make('p', 'Nenhuma parcela atribuída no momento.'));
     showDetails('Cálculo por herdeiro · ' + name, [box, parcels]);
@@ -308,24 +372,98 @@ const InheritanceView = (() => {
     const name = activeModel.heirs[heirIndex];
     const total = summary.choiceTotals[heirIndex];
     const balance = summary.choiceBalances[heirIndex];
+
+    const chosenRows = [];
+    let exclusiveCount = 0;
+    let disputedCount = 0;
+    for (const property of activeModel.rows) {
+      if (!property.interests.includes(name)) continue;
+      const calc = summary.properties.get(property.key);
+      if (calc.count > 1) disputedCount++;
+      else exclusiveCount++;
+      chosenRows.push({property, calc, part: calc.choiceParts[heirIndex]});
+    }
+
     const box = make('div', null, 'detail-values');
+    const summaryCounts = chosenRows.length
+      ? chosenRows.length + (chosenRows.length === 1 ? ' imóvel' : ' imóveis')
+        + ' (' + exclusiveCount + (exclusiveCount === 1 ? ' exclusivo' : ' exclusivos')
+        + (disputedCount ? ' · ' + disputedCount + ' em disputa' : '') + ')'
+      : 'Nenhum imóvel escolhido';
     box.append(
       detailLine('Total escolhido por ' + name, money(total)),
+      detailLine('Imóveis em Desejo', summaryCounts),
       detailLine('Cota média igualitária (1/' + activeModel.heirs.length + ')', money(summary.quota)),
       detailLine('Diferença para a cota média', signedMoney(balance))
     );
-    const parcels = make('div', null, 'detail-values');
-    let hasParcels = false;
-    for (const property of activeModel.rows) {
-      const calc = summary.properties.get(property.key);
-      const part = calc.choiceParts[heirIndex];
-      if (!part) continue;
-      hasParcels = true;
-      const reason = calc.count > 1 ? 'em disputa (÷ ' + calc.count + ')' : 'exclusivo';
-      parcels.append(detailLine(property.address + ' · ' + reason, money(part)));
+
+    if (!chosenRows.length) {
+      showDetails('Escolhas · ' + name, [box, make('p', 'Nenhum imóvel escolhido por ' + name + ' no momento.', 'detail-subtitle')]);
+      return;
     }
-    if (!hasParcels) parcels.append(make('p', 'Nenhum imóvel escolhido por ' + name + ' no momento.'));
-    showDetails('Escolhas · ' + name, [box, parcels]);
+
+    const wrap = make('div', null, 'extra-table-wrap');
+    const table = make('table', null, 'extra-data-table choice-breakdown-table');
+    const thead = make('thead');
+    const hrow = make('tr');
+    for (const col of [
+      {label: 'Imóvel', cls: ''},
+      {label: 'Situação de escolha', cls: ''},
+      {label: 'Condição', cls: ''},
+      {label: 'Valor', cls: 'choice-col-val'}
+    ]) {
+      const th = node('th', col.label, col.cls, hrow);
+      th.scope = 'col';
+    }
+    thead.append(hrow);
+
+    const body = make('tbody');
+    for (const {property, calc, part} of chosenRows) {
+      const tr = make('tr');
+
+      // Col 1: Imóvel
+      const addrTd = make('td', null, 'choice-col-addr');
+      const addrWrap = node('div', null, 'choice-addr-wrap', addrTd);
+      node('span', property.address, 'choice-addr-name', addrWrap);
+      if (property.fractionCount > 1) {
+        node('span', formatSharePercent(property.fractionCount) + ' · Parte ' + property.fractionIndex + '/' + property.fractionCount, 'choice-addr-frac', addrWrap);
+      }
+      tr.append(addrTd);
+
+      // Col 2: Situação de escolha (with exact equal split % on disputes)
+      const statusTd = make('td', null, 'choice-col-status');
+      if (calc.count > 1) {
+        const pctLabel = formatSharePercent(calc.count);
+        node('span', 'Em disputa · ' + calc.count + ' interessados (' + pctLabel + ')', 'choice-status is-disputed', statusTd);
+        const others = property.interests.filter(h => h !== name);
+        if (others.length) node('span', 'Com: ' + others.join(', '), 'choice-status-sub', statusTd);
+      } else {
+        node('span', 'Exclusivo (100%)', 'choice-status is-exclusive', statusTd);
+      }
+      tr.append(statusTd);
+
+      // Col 3: Condição marcada
+      const condTd = make('td', null, 'choice-col-cond');
+      const condKey = InheritanceModel.conditionKey(property.condition);
+      const isMissing = condKey === 'sem-condicao';
+      const condLabel = isMissing ? 'Sem condição' : property.condition.trim();
+      node('span', condLabel, 'choice-cond-tag ' + (isMissing ? 'condition-empty' : 'condition-' + condKey), condTd);
+      tr.append(condTd);
+
+      // Col 4: Valor (share + full net value if disputed)
+      const valTd = make('td', null, 'choice-col-val mono');
+      node('span', money(part), 'choice-val-main', valTd);
+      if (calc.count > 1 && calc.net != null) {
+        node('span', 'Total: ' + money(calc.net) + ' ÷ ' + calc.count, 'choice-val-sub', valTd);
+      }
+      tr.append(valTd);
+
+      body.append(tr);
+    }
+
+    table.append(thead, body);
+    wrap.append(table);
+    showDetails('Escolhas · ' + name, [box, wrap], true);
   }
 
   byId('metric-gross')?.addEventListener('click', () => {
@@ -341,7 +479,7 @@ const InheritanceView = (() => {
   byId('metric-quota')?.addEventListener('click', () => {
     if (!activeGetSummary || !activeModel) return;
     const s = activeGetSummary();
-    showDetails('Cota média por herdeiro', [make('p', money(s.net) + ' ÷ ' + activeModel.heirs.length + ' herdeiros = ' + money(s.quota) + ' por pessoa. Valores abaixo ou acima dessa média ficam destacados em vermelho.', 'detail-values')]);
+    showDetails('Cota média por herdeiro', [make('p', money(s.net) + ' ÷ ' + activeModel.heirs.length + ' herdeiros = ' + money(s.quota) + ' por pessoa. Apenas herdeiros acima dessa média ficam destacados em vermelho; quem está na média ou abaixo é considerado regular.', 'detail-values')]);
   });
 
   function numberField(value, title, max, update) {
@@ -661,11 +799,11 @@ const InheritanceView = (() => {
       const total = summary.totals[index];
       const balance = summary.balances[index];
       const state = summary.balanceStates[index];
-      const isOff = state !== 'balanced';
+      const isAbove = state === 'above';
       const barPct = Math.min(100, Math.max(0, (total / maxVal) * 100));
       const sharePct = summary.net > 0 ? (total / summary.net) * 100 : 0;
 
-      const card = make('button', null, 'heir-card heir-card-division' + (isOff ? ' is-off-average' : ' is-balanced'));
+      const card = make('button', null, 'heir-card heir-card-division' + (isAbove ? ' is-off-average' : ' is-balanced'));
       card.type = 'button';
       card.setAttribute('aria-label', 'Ver detalhes do cálculo de ' + name + ': ' + money(total));
       card.addEventListener('click', () => openHeirBreakdown(index));
@@ -700,12 +838,10 @@ const InheritanceView = (() => {
       card.append(svg);
 
       const bottom = node('div', null, 'heir-card-bottom', card);
-      const deltaLabel = state === 'below'
-        ? signedMoney(balance) + ' · Abaixo'
-        : state === 'above'
-          ? signedMoney(balance) + ' · Acima'
-          : 'Na média';
-      node('span', deltaLabel, 'heir-delta mono ' + (isOff ? 'val-danger' : 'val-heir-green'), bottom);
+      const deltaLabel = isAbove
+        ? signedMoney(balance) + ' · Acima'
+        : (balance < -50 ? signedMoney(balance) + ' · Regular' : 'Regular');
+      node('span', deltaLabel, 'heir-delta mono ' + (isAbove ? 'val-danger' : 'val-heir-green'), bottom);
       node('span', percentFormatter.format(sharePct) + '%', 'heir-share mono', bottom);
 
       fragment.append(card);
@@ -722,7 +858,7 @@ const InheritanceView = (() => {
     const fragment = document.createDocumentFragment();
 
     const header = make('div', null, 'dev-axis-labels');
-    node('span', '← Abaixo', 'dev-axis-left', header);
+    node('span', '← Regular', 'dev-axis-left', header);
     node('span', 'Média', 'dev-axis-center', header);
     node('span', 'Acima →', 'dev-axis-right', header);
     fragment.append(header);
@@ -730,7 +866,7 @@ const InheritanceView = (() => {
     model.heirs.forEach((name, index) => {
       const balance = summary.balances[index];
       const state = summary.balanceStates[index];
-      const isOff = state !== 'balanced';
+      const isAbove = state === 'above';
 
       const row = make('div', null, 'dev-row');
       node('span', name, 'dev-name', row);
@@ -744,7 +880,7 @@ const InheritanceView = (() => {
       svg.append(svgEl('rect', {x: 0, y: 4, width: 180, height: 6, rx: 2, class: 'bar-track'}));
       svg.append(svgEl('line', {x1: 90, y1: 0, x2: 90, y2: 14, class: 'dev-zero-line'}));
 
-      if (isOff) {
+      if (Math.abs(balance) > 50) {
         const len = Math.max(4, (Math.abs(balance) / maxAbs) * 86);
         const x = balance < 0 ? 90 - len : 90;
         svg.append(svgEl('rect', {
@@ -753,14 +889,17 @@ const InheritanceView = (() => {
           width: len.toFixed(1),
           height: 8,
           rx: 2,
-          class: 'bar-off'
+          class: isAbove ? 'bar-off' : 'bar-heir-green'
         }));
       } else {
-        svg.append(svgEl('circle', {cx: 90, cy: 7, r: 3.5, class: 'bar-ok'}));
+        svg.append(svgEl('circle', {cx: 90, cy: 7, r: 3.5, class: 'bar-heir-green'}));
       }
       row.append(svg);
 
-      node('span', isOff ? compactSigned(balance) : 'R$ 0', 'dev-val mono ' + (isOff ? 'val-danger' : 'val-ok'), row);
+      const valText = isAbove
+        ? compactSigned(balance)
+        : (balance < -50 ? compactSigned(balance) : 'Regular');
+      node('span', valText, 'dev-val mono ' + (isAbove ? 'val-danger' : 'val-heir-green'), row);
       fragment.append(row);
     });
 
@@ -986,6 +1125,9 @@ const InheritanceView = (() => {
       addressBtn.setAttribute('aria-label', group(property.address, 'Ver detalhes e dados extraídos'));
       const meta = node('div', null, 'row-meta', addrCell);
       const status = node('span', null, 'row-status', meta);
+      if (property.fractionCount > 1) {
+        node('span', formatSharePercent(property.fractionCount) + ' · Parte ' + property.fractionIndex + '/' + property.fractionCount, 'row-fraction-tag', meta);
+      }
       const missingCond = node('span', 'Sem condição', 'condition-missing-note', meta);
       missingCond.hidden = true;
       const occNote = node('span', null, 'row-occ', meta);
@@ -1072,6 +1214,7 @@ const InheritanceView = (() => {
     byId('results').hidden = false;
     byId('export').hidden = false;
     byId('print').hidden = false;
+    syncDivisionVisibility();
   }
 
   function matches(view, filter, query, conditionFilter = '') {
@@ -1107,11 +1250,48 @@ const InheritanceView = (() => {
     byId('metric-quota').textContent = money(summary.quota);
     const balanceStatus = byId('metric-balance-status');
     if (summary.offAverageCount > 0) {
-      balanceStatus.textContent = summary.offAverageCount + ' de ' + model.heirs.length + ' herdeiros fora da média';
+      balanceStatus.textContent = summary.offAverageCount + (summary.offAverageCount === 1 ? ' herdeiro acima da média' : ' herdeiros acima da média');
       balanceStatus.className = 'metric-subtext val-danger';
     } else {
-      balanceStatus.textContent = 'Todos os herdeiros na média';
+      balanceStatus.textContent = 'Todos os herdeiros regulares';
       balanceStatus.className = 'metric-subtext val-ok';
+    }
+
+    // Render Partition Requirements Strip
+    const req = summary.requirements;
+    const reqCondBtn = byId('req-conditions');
+    if (reqCondBtn && req) {
+      reqCondBtn.className = 'req-item ' + (req.allConditionsFilled ? 'is-ok' : 'is-pending');
+      const mark = make('span', req.allConditionsFilled ? '✓' : '!', 'req-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      const wrap = make('span', null, 'req-text');
+      if (req.allConditionsFilled) {
+        node('span', 'Condições preenchidas', null, wrap);
+        node('span', '· Todos os ' + summary.counters.all + ' imóveis possuem condição', 'req-detail', wrap);
+      } else {
+        node('span', 'Requerimento: todos os imóveis devem ter condição', null, wrap);
+        node('span', '· Faltam ' + req.missingConditionCount + ' (clique para filtrar)', 'req-detail', wrap);
+      }
+      reqCondBtn.replaceChildren(mark, wrap);
+    }
+
+    const reqCritBtn = byId('req-critical');
+    if (reqCritBtn && req) {
+      reqCritBtn.className = 'req-item ' + (req.criticalChosen ? 'is-ok' : 'is-pending');
+      const mark = make('span', req.criticalChosen ? '✓' : '!', 'req-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      const wrap = make('span', null, 'req-text');
+      if (req.criticalChosen) {
+        node('span', 'Imóvel Crítico escolhido', null, wrap);
+        node('span', '· ' + req.criticalChosenHeirs.join(', ') + ' (' + req.criticalChosenCount + ' de ' + req.criticalTotal + ')', 'req-detail', wrap);
+      } else if (req.criticalTotal > 0) {
+        node('span', 'Requerimento: escolher ao menos um imóvel Crítico', null, wrap);
+        node('span', '· ' + req.criticalTotal + (req.criticalTotal === 1 ? ' disponível' : ' disponíveis') + ' (clique para filtrar)', 'req-detail', wrap);
+      } else {
+        node('span', 'Requerimento: ao menos um imóvel Crítico escolhido', null, wrap);
+        node('span', '· Nenhum imóvel marcado como Crítico', 'req-detail', wrap);
+      }
+      reqCritBtn.replaceChildren(mark, wrap);
     }
 
     const counters = {...summary.counters, below: summary.offAverageCount};

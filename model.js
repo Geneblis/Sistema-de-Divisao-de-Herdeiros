@@ -100,12 +100,18 @@ function makeModel(workbooks) {
     const sheet = sheets[sheetIndex];
     for (const header of sheet.extraHeaders || []) registerExtraColumn(header);
     const orderedRows = [...sheet.rows.values()]
-      .sort((a, b) => a.row - b.row)
+      .sort((a, b) => (a.row ?? 0) - (b.row ?? 0))
       .flatMap(item => [item, ...(item.extraOccurrences || [])]);
 
+    // Track per-sheet occurrences so repeated addresses within the SAME sheet (e.g. 50% + 50%)
+    // remain distinct rows and align occurrence #1 with #1, #2 with #2 across spreadsheets.
+    const sheetOcc = new Map();
     for (const property of orderedRows) {
       const addrKey = toAddressKey(property.address);
-      const groupKey = addrKey || property.key || Workbook.normalize(property.address);
+      const baseKey = property.baseKey || addrKey || property.key || Workbook.normalize(property.address);
+      const occ = (sheetOcc.get(baseKey) || 0) + 1;
+      sheetOcc.set(baseKey, occ);
+      const groupKey = occ === 1 ? baseKey : baseKey + '::' + occ;
       const alignedValues = alignValues(sheet.labels, property.values || [null, null, null]);
       const normalizedExtras = {};
       for (const [k, v] of Object.entries(property.extraFields || {})) {
@@ -115,6 +121,8 @@ function makeModel(workbooks) {
       }
       const proposal = {
         ...property,
+        baseKey,
+        fractionIndex: occ,
         incumbent: '',
         values: alignedValues,
         originalAverage: Number.isFinite(property.originalAverage) ? property.originalAverage : null,
@@ -125,13 +133,18 @@ function makeModel(workbooks) {
       delete proposal.extraOccurrences;
 
       if (!grouped.has(groupKey)) {
-        grouped.set(groupKey, {base: proposal, proposals: [proposal]});
+        grouped.set(groupKey, {base: proposal, baseKey, fractionIndex: occ, proposals: [proposal]});
       } else {
         const entry = grouped.get(groupKey);
         if (!entry.base.image && proposal.image) entry.base.image = proposal.image;
         entry.proposals.push(proposal);
       }
     }
+  }
+
+  const fractionCountByBase = new Map();
+  for (const entry of grouped.values()) {
+    fractionCountByBase.set(entry.baseKey, (fractionCountByBase.get(entry.baseKey) || 0) + 1);
   }
 
   const choose = (values, label, fallback, divergent) => {
@@ -146,7 +159,7 @@ function makeModel(workbooks) {
   };
 
   const usedKeys = new Set();
-  const rows = [...grouped.values()].map(({base, proposals}, index) => {
+  const rows = [...grouped.values()].map(({base, baseKey, fractionIndex, proposals}, index) => {
     const interests = [...new Set(
       proposals.flatMap(item => item.interests || [])
         .map(name => team.get(Workbook.normalize(name)))
@@ -160,34 +173,13 @@ function makeModel(workbooks) {
       divergent
     ));
     const joinedAvg = averageOf(values);
-    const proposalAvg = item => (
-      Number.isFinite(item.originalAverage) ? item.originalAverage : averageOf(item.values)
-    );
-    // Sum Avaliação Média ONLY when the same address repeats within the SAME sheet (e.g. 50% + 50% rows),
-    // never summing across different sheets so importing 2 heirs' spreadsheets does not double Monte-mor.
-    const bySheet = new Map();
-    for (const item of proposals) {
-      const idx = item.sheetIndex ?? 0;
-      if (!bySheet.has(idx)) bySheet.set(idx, []);
-      bySheet.get(idx).push(item);
-    }
-    const sheetSummaries = [...bySheet.values()].map(items => {
-      const parts = items.map(proposalAvg).filter(Number.isFinite);
-      if (!parts.length) return {total: null, parts: [], isSummed: false};
-      if (items.length > 1 && parts.length >= 2) {
-        return {total: parts.reduce((a, b) => a + b, 0), parts, isSummed: true};
-      }
-      return {total: parts[0], parts, isSummed: false};
-    });
-    const primarySheet = sheetSummaries.find(s => Number.isFinite(s.total)) || null;
+    const primaryOriginal = proposals.find(item => Number.isFinite(item.originalAverage))?.originalAverage ?? null;
+    // Preserve exact Avaliação Média from the input spreadsheet whenever present and differing from E/F/G average
+    // (for example, 50% shares or rounded spreadsheet averages) so Escolhas matches the input spreadsheet cleanly.
     let lockedAverage = null;
-    let summedAverages = null;
-    if (primarySheet?.isSummed) {
-      lockedAverage = primarySheet.total;
-      summedAverages = primarySheet.parts;
-    } else if (primarySheet && Number.isFinite(primarySheet.total)) {
-      if (joinedAvg == null || Math.abs(primarySheet.total - joinedAvg) > 0.005) {
-        lockedAverage = primarySheet.total;
+    if (Number.isFinite(primaryOriginal)) {
+      if (joinedAvg == null || Math.abs(primaryOriginal - joinedAvg) > 0.0001) {
+        lockedAverage = primaryOriginal;
       }
     }
 
@@ -216,18 +208,25 @@ function makeModel(workbooks) {
       }
     }
     const sources = [...new Set(proposals.map(item => item.source))];
-    const baseKey = base.key || toAddressKey(base.address);
-    const key = usedKeys.has(baseKey) ? baseKey + '#' + index : baseKey;
+    const fractionCount = Math.max(
+      fractionCountByBase.get(baseKey) || 1,
+      ...proposals.map(item => item.fractionCount || 1)
+    );
+    const rawKey = base.key || (fractionIndex > 1 ? baseKey + '::' + fractionIndex : baseKey);
+    const key = usedKeys.has(rawKey) ? rawKey + '#' + index : rawKey;
     usedKeys.add(key);
     return {
       ...base,
       key,
+      baseKey,
+      fractionIndex,
+      fractionCount,
       row: 6 + index,
       incumbent: '',
       interests,
       values,
       lockedAverage,
-      summedAverages,
+      summedAverages: null,
       condition,
       depreciation,
       occupancy,
@@ -245,9 +244,8 @@ function makeModel(workbooks) {
 }
 
 function classifyBalance(balance, tolerance = 50) {
-  if (balance < -tolerance) return 'below';
   if (balance > tolerance) return 'above';
-  return 'balanced';
+  return 'regular';
 }
 
 function conditionKey(value) {
@@ -270,12 +268,19 @@ function calculate(model) {
   };
   const conditionMap = new Map();
   const unconditionedEntry = {label:'Sem condição', key:'sem-condicao', count:0, net:0};
+  let criticalTotal = 0;
+  let criticalChosenCount = 0;
+  const criticalChosenHeirs = new Set();
+
   for (const property of model.rows) {
     const values = property.values.filter(Number.isFinite);
-    const grossValue = Number.isFinite(property.lockedAverage)
+    const rawGross = Number.isFinite(property.lockedAverage)
       ? property.lockedAverage * 100
       : (values.length ? values.reduce((a,b) => a + b,0) * 100 / values.length : null);
-    const liquid = grossValue == null ? null : Math.round(grossValue * (10000 - Math.round((property.depreciation ?? 0) * 100)) / 10000 + 1e-7);
+    // Round each property's gross average to integer cents so Monte-mor bruto === Monte-mor líquido whenever depreciation is 0%.
+    const grossValue = rawGross == null ? null : Math.round(rawGross + 1e-7);
+    const depRate = Math.round((property.depreciation ?? 0) * 100);
+    const liquid = grossValue == null ? null : (depRate === 0 ? grossValue : Math.round(grossValue * (10000 - depRate) / 10000 + 1e-7));
     const count = property.interests.length;
     const status = !count ? 'unassigned' : count > 1 ? 'disputed' : 'single';
     if (status !== 'single') counters[status]++;
@@ -293,6 +298,13 @@ function calculate(model) {
       condEntry.count++;
       condEntry.net += liquid ?? 0;
       conditionMap.set(condKey, condEntry);
+    }
+    if (condKey === 'critico') {
+      criticalTotal++;
+      if (count > 0) {
+        criticalChosenCount++;
+        for (const heirName of property.interests) criticalChosenHeirs.add(heirName);
+      }
     }
     const statusLabel = !count ? 'Sem destino' : count > 1 ? 'Em disputa' : 'Um interessado';
     const recipients = count ? model.heirs.filter(name => property.interests.includes(name)) : model.heirs;
@@ -318,7 +330,7 @@ function calculate(model) {
   const grossQuota = gross / model.heirs.length;
   const balances = totals.map(total => total - quota);
   const balanceStates = balances.map(balance => classifyBalance(balance));
-  const offAverageCount = balanceStates.filter(state => state !== 'balanced').length;
+  const offAverageCount = balanceStates.filter(state => state === 'above').length;
   const choiceTotalSum = choiceTotals.reduce((a, b) => a + b, 0);
   const choiceBalances = choiceTotals.map(total => total - quota);
   const filledConditions = [...conditionMap.values()]
@@ -328,15 +340,26 @@ function calculate(model) {
     ...filledConditions,
     {...unconditionedEntry, share: net > 0 ? unconditionedEntry.net / net : 0}
   ];
+  const requirements = {
+    allConditionsFilled: counters.unconditioned === 0,
+    missingConditionCount: counters.unconditioned,
+    criticalChosen: criticalChosenCount > 0,
+    criticalTotal,
+    criticalChosenCount,
+    criticalChosenHeirs: [...criticalChosenHeirs],
+    allMet: counters.unconditioned === 0 && criticalChosenCount > 0
+  };
   return {
     gross, net, quota, grossQuota, totals, choiceTotals, choiceTotalSum, choiceBalances,
-    counts, counters, balances, balanceStates, offAverageCount, statusBreakdown, conditionBreakdown, properties
+    counts, counters, balances, balanceStates, offAverageCount, statusBreakdown, conditionBreakdown,
+    requirements, properties
   };
 }
 
 const names = typeof PropertyPhotos === 'undefined' ? [] : PropertyPhotos;
 function photoKey(value) {
-  return Workbook.addressKey ? Workbook.addressKey(value) : Workbook.normalize(value);
+  const stripped = String(value ?? '').replace(/\b\d{1,3}\s*%/g, ' ').replace(/\bparte\s+\d+\s*(?:\/\s*\d+)?/gi, ' ');
+  return Workbook.addressKey ? Workbook.addressKey(stripped) : Workbook.normalize(stripped);
 }
 const catalog = new Map(names.map(name => [photoKey(name), name]));
 if (catalog.size !== names.length) throw Error('O catálogo contém duas fotos com o mesmo endereço.');

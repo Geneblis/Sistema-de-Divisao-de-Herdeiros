@@ -397,7 +397,7 @@ const Workbook = (() => {
     const wishHeaderRe = /^(?:desejo|interessad|preferencia|escolha)/;
     const heirHeaderRe = /^(?:herdeiro|posse|possuidor|titular|proprietario)/;
     const condHeaderRe = /^(?:condicao|estado|conservacao|status)/;
-    const mediaHeaderRe = /^media\b|\bvalor\s+medio\b/;
+    const mediaHeaderRe = /\bmedia\b|\bvalor\s+medio\b/;
 
     let best = null;
     for (const rowNum of candidateRows) {
@@ -431,7 +431,7 @@ const Workbook = (() => {
           rowScore += 5;
         } else if (heirHeaderRe.test(h.norm)) {
           rowScore += 3;
-        } else if (mediaHeaderRe.test(h.norm)) {
+        } else if (mediaHeaderRe.test(h.norm) && !h.norm.includes('cota')) {
           rowScore += 5;
         } else if (condHeaderRe.test(h.norm)) {
           rowScore += 4;
@@ -467,7 +467,7 @@ const Workbook = (() => {
       if (!picked && rowScore >= 9) {
         const fallbackCandidates = headerCols.filter(h =>
           !imageHeaderRe.test(h.norm) && !wishHeaderRe.test(h.norm) && !heirHeaderRe.test(h.norm)
-          && !condHeaderRe.test(h.norm) && !mediaHeaderRe.test(h.norm) && !isAppraisalHeader(h.norm)
+          && !condHeaderRe.test(h.norm) && !(mediaHeaderRe.test(h.norm) && !h.norm.includes('cota')) && !isAppraisalHeader(h.norm)
         );
         const candidate = pickBestCol(fallbackCandidates);
         if (candidate && candidate.profile.addressLike > 0) picked = candidate;
@@ -543,12 +543,17 @@ const Workbook = (() => {
     const byRow = groupRows(table);
     const rowNumbers = [...byRow.keys()].filter(r => r >= 6).sort((a, b) => a - b);
     const rows = new Map();
+    const occByBase = new Map();
+    const recordsByBase = new Map();
     const extraHeaders = new Set();
 
     for (const row of rowNumbers) {
       const address = text(table.get('D' + row));
       if (!isValidAddressValue(address)) continue;
-      const key = propertyKey(address);
+      const baseKey = propertyKey(address);
+      const occ = (occByBase.get(baseKey) || 0) + 1;
+      occByBase.set(baseKey, occ);
+      const key = occ === 1 ? baseKey : baseKey + '::' + occ;
       const wish = text(table.get('B' + row));
       const rawInterests = exported && heirFlagCols.length === heirs.length && heirs.length > 0
         ? heirs.filter((_, i) => Number(table.get(heirFlagCols[i] + row)) === 1)
@@ -585,16 +590,19 @@ const Workbook = (() => {
       }
 
       const record = {
-        key, row, address, incumbent: '', image: hyperlinks.get('A' + row) || hyperlinks.get('D' + row),
+        key, baseKey, fractionIndex: occ, fractionCount: 1,
+        row, address, incumbent: '', image: hyperlinks.get('A' + row) || hyperlinks.get('D' + row),
         interests: rawInterests, values, originalAverage, condition, previousWarnings, previousNotes,
         occupancy, depreciation, extraFields
       };
-      if (rows.has(key)) {
-        const existing = rows.get(key);
-        if (!existing.extraOccurrences) existing.extraOccurrences = [];
-        existing.extraOccurrences.push(record);
-      } else {
-        rows.set(key, record);
+      rows.set(key, record);
+      if (!recordsByBase.has(baseKey)) recordsByBase.set(baseKey, []);
+      recordsByBase.get(baseKey).push(record);
+    }
+
+    for (const group of recordsByBase.values()) {
+      if (group.length > 1) {
+        for (const rec of group) rec.fractionCount = group.length;
       }
     }
 
@@ -681,13 +689,18 @@ const Workbook = (() => {
     }
     const conditionOptions = conditionCol ? listValues(doc, conditionCol, headerRow + 1) : [];
     const rows = new Map();
+    const occByBase = new Map();
+    const recordsByBase = new Map();
     const extraHeaders = new Set();
 
     for (const row of rowNumbers) {
       const rowCells = byRow.get(row);
       const address = text(rowCells?.get(addressCol));
       if (!isValidAddressValue(address)) continue;
-      const key = propertyKey(address);
+      const baseKey = propertyKey(address);
+      const occ = (occByBase.get(baseKey) || 0) + 1;
+      occByBase.set(baseKey, occ);
+      const key = occ === 1 ? baseKey : baseKey + '::' + occ;
       const wishRaw = wishCol ? rowCells?.get(wishCol) : '';
       const interests = wishCol ? resolveWishNames(parseWishTokens(wishRaw), heirs) : [];
       const values = [0, 1, 2].map(i => valueCols[i] ? valueOrNull(rowCells?.get(valueCols[i].col), row) : null);
@@ -722,15 +735,18 @@ const Workbook = (() => {
 
       const image = (imageCol && hyperlinks.get(imageCol + row)) || hyperlinks.get(addressCol + row) || hyperlinks.get('A' + row);
       const record = {
-        key, row, address, incumbent: '', image, interests, values, originalAverage, condition,
+        key, baseKey, fractionIndex: occ, fractionCount: 1,
+        row, address, incumbent: '', image, interests, values, originalAverage, condition,
         previousWarnings: [], previousNotes: '', occupancy, depreciation, extraFields
       };
-      if (rows.has(key)) {
-        const existing = rows.get(key);
-        if (!existing.extraOccurrences) existing.extraOccurrences = [];
-        existing.extraOccurrences.push(record);
-      } else {
-        rows.set(key, record);
+      rows.set(key, record);
+      if (!recordsByBase.has(baseKey)) recordsByBase.set(baseKey, []);
+      recordsByBase.get(baseKey).push(record);
+    }
+
+    for (const group of recordsByBase.values()) {
+      if (group.length > 1) {
+        for (const rec of group) rec.fractionCount = group.length;
       }
     }
 

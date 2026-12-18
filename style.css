@@ -442,10 +442,24 @@ body.has-inventory .file-item-name { max-width: 18rem; }
 
 .panel-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  flex-wrap: wrap;
   margin-bottom: 0.8rem;
+}
+
+.panel-header > div {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.btn-toggle-division {
+  min-height: 34px;
+  padding: 0.32rem 0.72rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
 }
 
 .panel-header h2 {
@@ -536,12 +550,16 @@ body.has-inventory .file-item-name { max-width: 18rem; }
 .heir-delta { font-size: 0.72rem; font-weight: 600; white-space: nowrap; }
 .heir-share { font-size: 0.72rem; color: var(--ink-muted); white-space: nowrap; }
 
-/* Top 3-Column Visual Charts Row */
+/* Top 3-Column Visual Charts Row (collapses cleanly to 2 columns when deviation is hidden) */
 .top-charts-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem;
   align-items: stretch;
+}
+
+.top-charts-row.two-cols {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 /* Diverging Deviation Chart */
@@ -747,6 +765,91 @@ body.has-inventory .file-item-name { max-width: 18rem; }
   font-weight: 650;
   line-height: 1.45;
   padding-top: 0.14rem;
+}
+
+/* ── Partition Requirements Bar ── */
+.requirements-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.req-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.55rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.65rem 1.15rem;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.83rem;
+  font-weight: 600;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.req-item:last-child { border-right: 0; }
+.req-item:hover { background: var(--surface-hover); border-color: var(--border); }
+
+.req-item.is-ok {
+  color: var(--accent);
+}
+
+.req-item.is-pending {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.req-item.is-pending:hover {
+  background: #fae8ea;
+}
+
+.req-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 0.74rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.req-item.is-ok .req-mark {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.req-item.is-pending .req-mark {
+  background: #ffffff;
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+}
+
+.req-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.45rem;
+}
+
+.req-detail {
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.req-item.is-pending .req-detail {
+  color: var(--danger);
 }
 
 /* ── Full-Width Row-by-Row Inventory Section ── */
@@ -1031,6 +1134,12 @@ body.has-inventory .file-item-name { max-width: 18rem; }
 .row-status.danger { color: var(--danger); }
 .row-status.warn { color: var(--warn); }
 .row-status.ok { color: var(--accent); }
+.row-fraction-tag {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--choice-blue-dark);
+}
 .row-occ { color: var(--ink-muted); }
 .condition-missing-note { color: var(--warn); font-weight: 650; }
 .divergent-note { color: var(--warn); font-weight: 600; }
@@ -1700,11 +1809,76 @@ dialog::backdrop { background: rgba(20, 29, 24, 0.56); }
   color: var(--warn);
 }
 
+/* ── Choice Breakdown Table (Modal on clicking heir in Escolhas) ── */
+.choice-breakdown-table th.choice-col-val,
+.choice-breakdown-table td.choice-col-val {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.choice-addr-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+}
+
+.choice-addr-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.choice-addr-frac {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--choice-blue-dark);
+}
+
+.choice-status {
+  display: block;
+  font-weight: 650;
+  font-size: 0.81rem;
+}
+
+.choice-status.is-exclusive { color: var(--accent); }
+.choice-status.is-disputed { color: var(--danger); }
+
+.choice-status-sub {
+  display: block;
+  margin-top: 0.12rem;
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+
+.choice-cond-tag {
+  display: inline-block;
+  padding: 0.14rem 0.48rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  font-size: 0.76rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.choice-val-main {
+  display: block;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.choice-val-sub {
+  display: block;
+  margin-top: 0.12rem;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
 /* ── Responsive Breakpoints ── */
 @media (max-width: 1180px) {
   .heir-chart { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .heir-card { border-bottom: 1px solid var(--border); }
-  .top-charts-row { grid-template-columns: 1fr; }
+  .top-charts-row,
+  .top-charts-row.two-cols { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 960px) {
@@ -1712,6 +1886,9 @@ dialog::backdrop { background: rgba(20, 29, 24, 0.56); }
   .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .summary-metric:nth-child(2) { border-right: 0; }
   .summary-metric:nth-child(1), .summary-metric:nth-child(2) { border-bottom: 1px solid var(--border); }
+  .requirements-bar { grid-template-columns: 1fr; }
+  .req-item { border-right: 0; border-bottom: 1px solid var(--border); }
+  .req-item:last-child { border-bottom: 0; }
 }
 
 @media (max-width: 640px) {
@@ -1745,7 +1922,7 @@ dialog::backdrop { background: rgba(20, 29, 24, 0.56); }
 
 /* ── Print / PDF Layout ── */
 @media print {
-  .topbar, .import, .inventory-toolbar, .filters-bar, .sheet-footer, .message, dialog, .tooltip, .wish-menu {
+  .topbar, .import, .inventory-toolbar, .filters-bar, .sheet-footer, .message, dialog, .tooltip, .wish-menu, .btn-toggle-division {
     display: none !important;
   }
   body { background: #ffffff; }
@@ -1754,6 +1931,7 @@ dialog::backdrop { background: rgba(20, 29, 24, 0.56); }
   .results { margin-top: 0; gap: 0.75rem; }
   .heir-chart { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .top-charts-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; }
+  .top-charts-row.two-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sheet-scroll { overflow: visible; border: 1px solid #999; }
   .ledger-table { min-width: 0; }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }

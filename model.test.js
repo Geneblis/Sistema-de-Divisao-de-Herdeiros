@@ -91,11 +91,13 @@ test('InheritanceModel merges proposals, detects conflicts, classifies off-avera
   // Cálculo por herdeiro (with 1/5 division of unassigned k2 = 60k each): Ana & Bruno = 135k, others = 60k
   assert.deepEqual(Array.from(summary.totals), [13500000, 13500000, 6000000, 6000000, 6000000]);
 
-  // Ana & Bruno are above average (135k vs 90k); Carla, Diego, Elena are below average (60k vs 90k)
-  assert.deepEqual(Array.from(summary.balanceStates), ['above', 'above', 'below', 'below', 'below']);
-  assert.equal(summary.offAverageCount, 5);
+  // Ana & Bruno are above average (135k vs 90k); Carla, Diego, Elena are below average -> marked regular and ignored from offAverageCount!
+  assert.deepEqual(Array.from(summary.balanceStates), ['above', 'above', 'regular', 'regular', 'regular']);
+  assert.equal(summary.offAverageCount, 2);
   assert.equal(summary.statusBreakdown.disputed.count, 1);
   assert.equal(summary.statusBreakdown.unassigned.count, 1);
+  assert.equal(summary.requirements.allConditionsFilled, true);
+  assert.equal(summary.requirements.criticalChosen, false);
 
   // conditionBreakdown always ends with fixed Sem condição entry (even when count is 0)
   assert.equal(summary.conditionBreakdown.length, 3);
@@ -105,12 +107,12 @@ test('InheritanceModel merges proposals, detects conflicts, classifies off-avera
   assert.equal(fixedEmpty.count, 0);
   assert.equal(fixedEmpty.net, 0);
 
-  // Tolerance check: within R$ 0,50 counts as balanced
-  assert.equal(InheritanceModel.classifyBalance(0), 'balanced');
-  assert.equal(InheritanceModel.classifyBalance(49), 'balanced');
-  assert.equal(InheritanceModel.classifyBalance(-49), 'balanced');
+  // Above-average only rule: <= tolerance (at or below average) is always 'regular'; > tolerance is 'above'
+  assert.equal(InheritanceModel.classifyBalance(0), 'regular');
+  assert.equal(InheritanceModel.classifyBalance(49), 'regular');
+  assert.equal(InheritanceModel.classifyBalance(-49), 'regular');
+  assert.equal(InheritanceModel.classifyBalance(-50000), 'regular');
   assert.equal(InheritanceModel.classifyBalance(51), 'above');
-  assert.equal(InheritanceModel.classifyBalance(-51), 'below');
 
   // Clearing a property's condition increments unconditioned count and updates fixed Sem condição row
   InheritanceModel.assign(merged, 'k2', '', 'condition');
@@ -376,101 +378,99 @@ test('Workbook.detectHeaderRow ignores title rows and Imóvel/Imagem link column
   assert.equal(detected.addressCol, 'D');
 });
 
-test('Intra-sheet duplicate addresses sum ONLY Avaliação Média (X1 + X2) while cross-file duplicates never double Monte-mor', () => {
+test('Intra-sheet 50% duplicate addresses remain separate rows aligned across files, keeping exact Escolhas and gross===net', () => {
   const { InheritanceModel } = loadModel();
 
-  const makeRow = (key, row, address, incumbent, interests, values, originalAverage, extraOccurrences) => ({
+  const makeRow = (key, row, address, interests, values, originalAverage, condition = 'Bom') => ({
     key,
     row,
     address,
-    incumbent,
+    incumbent: '',
     interests,
     values,
     originalAverage,
-    condition: 'Bom',
+    condition,
     depreciation: null,
     occupancy: 'A confirmar',
     previousWarnings: [],
     previousNotes: '',
     extraFields: {},
-    extraOccurrences,
   });
 
-  // Two 50% occurrences in the SAME sheet (X1 = 150k, X2 = 175k -> summed Avaliação Média = 325k)
-  const intraDup1 = makeRow('dup2', 8, 'R. Afranio Godoy, nº 559', 'Ignorar 2', ['Bruno'], [null, 200000, null], 175000);
+  // Two 50% rows for Rua Afrânio Godoy, 559 inside Planilha 1 (Ana chooses Part 1 = 150k, Part 2 = 175k empty)
+  // Plus a repeating-third property (420k + 445k + 430k) / 3 = 431666.6666... to verify gross === net exact cent parity
   const book1 = {
     sheets: [{
       source: 'Planilha-1.xlsx',
-      heirs: ['Ana', 'Bruno'],
+      heirs: ['Ana', 'Bruno', 'Carla', 'Diego'],
       labels: ['Imobiliária A', 'Imobiliária B', 'Laudo'],
-      conditions: ['Bom'],
+      conditions: ['Excelente', 'Bom', 'Regular', 'Ruim', 'Crítico'],
       rows: new Map([
-        ['a1', makeRow('a1', 6, 'Rua Cel. Cornélio Soares, 195', 'Ignorar Herdeiro A', ['Ana'], [300000, null, null], 300000)],
-        ['a2', makeRow('a2', 7, 'Rua Afrânio Godoy, 559', 'Ignorar 1', ['Ana'], [150000, null, null], 150000, [intraDup1])],
-        ['a3', makeRow('a3', 9, 'Rua Enock Inácio de Oliveira, 482', '', [], [510000, 495000, 495000], 500000)],
+        ['a1', makeRow('a1', 6, 'Rua Afrânio Godoy, 559', ['Ana'], [150000, null, null], 150000, 'Bom')],
+        ['a2', makeRow('a2', 7, 'Rua Afrânio Godoy, 559', [], [175000, null, null], 175000, 'Bom')],
+        ['a3', makeRow('a3', 8, 'Rua Cel. Cornélio Soares, 195', ['Ana', 'Bruno', 'Carla', 'Diego'], [420000, 445000, 430000], null, 'Crítico')],
       ]),
     }],
   };
 
-  // Second heir's spreadsheet with the same properties (including the same 50% + 50% pair on Rua Afrânio Godoy, 559)
-  // Cross-file merging must NOT double Monte-mor!
-  const intraDup2 = makeRow('dup2b', 8, 'R. Afranio Godoy, nº 559', '', ['Bruno'], [null, 200000, null], 175000);
+  // Second heir's spreadsheet has the SAME two 50% rows (Bruno chooses Part 2 = 175k)
+  // Cross-file merging aligns Part 1 with Part 1 and Part 2 with Part 2 without doubling Monte-mor!
   const book2 = {
     sheets: [{
       source: 'Planilha-2.xlsx',
-      heirs: ['Ana', 'Bruno'],
+      heirs: ['Ana', 'Bruno', 'Carla', 'Diego'],
       labels: ['Imobiliária A', 'Imobiliária B', 'Laudo'],
-      conditions: ['Bom'],
+      conditions: ['Excelente', 'Bom', 'Regular', 'Ruim', 'Crítico'],
       rows: new Map([
-        ['b1', makeRow('b1', 6, 'R. Coronel Cornelio Soares, nº 195', 'Ignorar Herdeiro B', ['Bruno'], [null, 360000, 390000], 375000)],
-        ['b2', makeRow('b2', 7, 'Rua Afrânio Godoy, 559', '', ['Ana'], [150000, null, null], 150000, [intraDup2])],
-        ['b3', makeRow('b3', 9, 'Rua Enock Inácio de Oliveira, 482', '', [], [280000, 290000, 293220], 287740)],
+        ['b1', makeRow('b1', 6, 'R. Afranio Godoy, 559', [], [150000, null, null], 150000, 'Bom')],
+        ['b2', makeRow('b2', 7, 'R. Afranio Godoy, 559', ['Bruno'], [175000, null, null], 175000, 'Bom')],
+        ['b3', makeRow('b3', 8, 'R. Coronel Cornelio Soares, nº 195', ['Bruno'], [420000, 445000, 430000], null, 'Crítico')],
       ]),
     }],
   };
 
   const merged = InheritanceModel.makeModel([book1, book2]);
+  // Both 50% rows are preserved as separate rows -> 3 rows total!
   assert.equal(merged.rows.length, 3);
-
-  // Cross-file single occurrence: keeps base Avaliação Média (300k), NOT doubled to 675k
-  const p1 = merged.rows[0];
-  assert.equal(p1.incumbent, '');
-  assert.deepEqual(Array.from(p1.interests), ['Ana', 'Bruno']);
-  assert.deepEqual(Array.from(p1.values), [300000, 360000, 390000]);
-  assert.equal(p1.lockedAverage, 300000);
-  assert.equal(p1.summedAverages, null);
-
-  // Intra-sheet 50% + 50% merge: sums ONLY Avaliação Média within the sheet (150k + 175k = 325k, NOT 650k across 2 files!)
-  const p2 = merged.rows[1];
-  assert.equal(p2.incumbent, '');
-  assert.deepEqual(Array.from(p2.interests), ['Ana', 'Bruno']);
-  assert.deepEqual(Array.from(p2.values), [150000, 200000, null]);
-  assert.equal(p2.lockedAverage, 325000);
-  assert.deepEqual(Array.from(p2.summedAverages), [150000, 175000]);
-
-  // Cross-file unassigned property: keeps base 500k (NOT doubled to 787.740!)
-  const p3 = merged.rows[2];
-  assert.deepEqual(Array.from(p3.values), [510000, 495000, 495000]);
-  assert.equal(p3.lockedAverage, null);
+  assert.equal(merged.rows[0].fractionIndex, 1);
+  assert.equal(merged.rows[0].fractionCount, 2);
+  assert.deepEqual(Array.from(merged.rows[0].interests), ['Ana']);
+  assert.equal(merged.rows[1].fractionIndex, 2);
+  assert.equal(merged.rows[1].fractionCount, 2);
+  assert.deepEqual(Array.from(merged.rows[1].interests), ['Bruno']);
 
   const summary = InheritanceModel.calculate(merged);
-  assert.equal(summary.properties.get(p1.key).gross, 30000000);
-  assert.equal(summary.properties.get(p2.key).gross, 32500000);
-  assert.equal(summary.properties.get(p3.key).gross, 50000000);
-  assert.equal(summary.gross, 112500000);
+  // Exact cent parity: Monte-mor bruto === Monte-mor líquido when depreciation is 0% (even with 431666.6666...)
+  assert.equal(summary.gross, summary.net);
+  assert.equal(summary.properties.get(merged.rows[0].key).gross, 15000000);
+  assert.equal(summary.properties.get(merged.rows[1].key).gross, 17500000);
+  assert.equal(summary.properties.get(merged.rows[2].key).gross, 43166667);
+  assert.equal(summary.gross, 75666667);
 
-  // Choice-only totals exclude unassigned p3 (only p1 + p2 = 625k split 50/50 -> 312.5k each)
-  assert.deepEqual(Array.from(summary.choiceTotals), [31250000, 31250000]);
-  // Full 1/N totals include 1/2 of unassigned p3 (250k each -> 562.5k each)
-  assert.deepEqual(Array.from(summary.totals), [56250000, 56250000]);
+  // 4-way dispute splits equally (25% each: 43166667 / 4 = 10791667, 10791667, 10791667, 10791666)
+  const p3Calc = summary.properties.get(merged.rows[2].key);
+  assert.deepEqual(Array.from(p3Calc.choiceParts), [10791667, 10791667, 10791667, 10791666]);
 
-  // Manually editing an appraisal value unlocks lockedAverage and recalculates arithmetic mean live
-  InheritanceModel.assign(merged, p2.key, 300000, 'values', 0);
-  assert.equal(p2.lockedAverage, null);
-  assert.equal(p2.summedAverages, null);
-  const afterEdit = InheritanceModel.calculate(merged);
-  // (300000 + 200000) / 2 = 250000 -> 25000000 cents
-  assert.equal(afterEdit.properties.get(p2.key).gross, 25000000);
+  // Escolhas totals give Ana ONLY Part 1 (150k) + 25% of p3, and Bruno ONLY Part 2 (175k) + 25% of p3!
+  assert.equal(summary.choiceTotals[0], 15000000 + 10791667);
+  assert.equal(summary.choiceTotals[1], 17500000 + 10791667);
+
+  // Requirements: all conditions filled AND Crítico property chosen
+  assert.equal(summary.requirements.allConditionsFilled, true);
+  assert.equal(summary.requirements.criticalChosen, true);
+  assert.equal(summary.requirements.criticalTotal, 1);
+  assert.equal(summary.requirements.criticalChosenCount, 1);
+  assert.equal(summary.requirements.allMet, true);
+
+  // Real catalog photo still matches addresses containing "50%"
+  assert.equal(
+    InheritanceModel.photoFor('Rua Afrânio Godoy, 559 (50%)'),
+    'imagens/Rua%20Afr%C3%A2nio%20Godoy%2C%20559_.jpg'
+  );
+  assert.equal(
+    InheritanceModel.photoFor('Rua Afrânio Godoy, 559 - 50%'),
+    'imagens/Rua%20Afr%C3%A2nio%20Godoy%2C%20559_.jpg'
+  );
 });
 
 test('buildProposalDiffs computes side-by-side deltas, conflicts, and complementary fields', () => {
