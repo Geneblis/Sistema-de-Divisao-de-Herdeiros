@@ -975,7 +975,7 @@ const InheritanceView = (() => {
           renderPhotoFallback(photoCell, property);
         });
         photoBtn.append(thumb);
-        help(photoBtn, () => [picture(path, 'Foto de ' + property.address), make('p', property.address), make('p', 'Clique para ampliar')]);
+        help(photoBtn, () => [picture(path, 'Foto de ' + property.address), make('p', property.address)]);
       } else {
         renderPhotoFallback(photoCell, property);
       }
