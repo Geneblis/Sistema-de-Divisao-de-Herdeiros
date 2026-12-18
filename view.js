@@ -88,7 +88,7 @@ const InheritanceView = (() => {
   let activeSelectFilter;
   let activeSelectCondition;
   let currentConditionFilter = '';
-  let divisionHidden = false;
+  let divisionHidden = true;
 
   function formatSharePercent(count) {
     if (!count || count <= 1) return '100%';

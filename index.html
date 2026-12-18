@@ -63,20 +63,20 @@
       <!-- TOP OVERVIEW LIST: Cálculo por herdeiro + All Visual Charts (Strictly ABOVE Monte-mor) -->
       <div id="analytics-panel" class="top-overview" aria-label="Cálculos dos herdeiros e gráficos">
         <!-- 1. Cálculo por herdeiro (com divisão 1/N · barras verdes) -->
-        <section id="heir-calc-section" class="overview-panel" aria-labelledby="heirs-calc-title">
+        <section id="heir-calc-section" class="overview-panel" aria-labelledby="heirs-calc-title" hidden>
           <div class="panel-header">
             <div>
               <h2 id="heirs-calc-title">Cálculo por herdeiro <span class="panel-subtitle-green">· divisão 1/<span id="heir-divisor-label">5</span></span></h2>
               <p class="panel-caption">Inclui os imóveis escolhidos mais a divisão 1/<span id="heir-divisor-caption">5</span> dos imóveis sem interessados (cota média: <span id="rail-quota-label" class="mono">—</span>). Apenas quem está acima da média fica em alerta; na média ou abaixo é regular.</p>
             </div>
-            <button type="button" class="btn-secondary btn-toggle-division" id="toggle-heir-division" aria-pressed="false">Ocultar cálculo 1/5</button>
+            <button type="button" class="btn-secondary btn-toggle-division" id="toggle-heir-division" aria-pressed="true">Ocultar cálculo 1/5</button>
           </div>
           <div id="heir-chart" class="heir-chart heir-chart-division" aria-label="Comparação do total de cada herdeiro com a divisão 1/5"></div>
         </section>
 
         <!-- 2. Desvio em relação à média | Situação da partilha | Patrimônio por condição -->
-        <div id="top-charts-row" class="top-charts-row">
-          <section id="deviation-section" class="overview-panel" aria-labelledby="deviation-chart-title">
+        <div id="top-charts-row" class="top-charts-row two-cols">
+          <section id="deviation-section" class="overview-panel" aria-labelledby="deviation-chart-title" hidden>
             <div class="panel-header">
               <div>
                 <h2 id="deviation-chart-title">Desvio em relação à média</h2>
@@ -141,7 +141,7 @@
             <h2 id="choice-calc-title">Escolhas</h2>
             <p class="panel-caption">Soma apenas os imóveis escolhidos em <strong>Desejo</strong> (disputas divididas igualmente: 50%, 25%, 12,5%...). Total escolhido: <span id="choice-total-label" class="mono">—</span> · Cota média: <span id="choice-quota-label" class="mono">—</span>. Clique em um herdeiro para ver imóveis, situação, condição e valor.</p>
           </div>
-          <button type="button" class="btn-secondary btn-toggle-division" id="show-heir-division" hidden>Mostrar cálculo 1/5</button>
+          <button type="button" class="btn-secondary btn-toggle-division" id="show-heir-division">Mostrar cálculo 1/5</button>
         </div>
         <div id="choice-chart" class="heir-chart heir-chart-choice" aria-label="Escolhas de cada herdeiro"></div>
       </section>
